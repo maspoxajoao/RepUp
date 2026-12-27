@@ -1,0 +1,880 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  Clock,
+  Plus,
+  SkipForward,
+  Timer,
+  Trash2,
+  X,
+} from "lucide-react";
+import { MOOD_META } from "@/domain/constants";
+import type {
+  CompletedExerciseLog,
+  ExerciseTrackingType,
+  StreakStats,
+  WorkoutDay,
+  WorkoutMood,
+  WorkoutPlan,
+} from "@/domain/types";
+import { useBodyScrollLock } from "@/hooks/useMobileUx";
+import { parseBrNumber } from "@/services/ImcService";
+import { formatDatePtBr, getLocalDateString } from "@/services/StreakService";
+
+interface ActiveWorkoutModalProps {
+  userId: string;
+  plan: WorkoutPlan;
+  day: WorkoutDay;
+  onClose: () => void;
+  onCompleted: (newStreak: StreakStats) => Promise<void>;
+}
+
+interface EditableSet {
+  setNumber: number;
+  reps: string;
+  weightKg: string;
+  completed: boolean;
+  isExtra?: boolean;
+}
+
+interface EditableExercise {
+  exerciseId: string;
+  name: string;
+  muscleGroup: string;
+  trackingType: ExerciseTrackingType;
+  targetLabel: string;
+  restSeconds: number;
+  notes?: string;
+  sets: EditableSet[];
+}
+
+function detectTrackingType(repsStr: string): ExerciseTrackingType {
+  if (/min/i.test(repsStr)) return "minutes";
+  if (/(seg|\ds\b)/i.test(repsStr)) return "seconds";
+  return "reps";
+}
+
+function parseDefaultNumber(repsStr: string): string {
+  const match = repsStr.match(/\d+/);
+  return match ? match[0] : "10";
+}
+
+function formatElapsedHms(sec: number): string {
+  const hours = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+function formatRestMs(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
+// Sinal sonoro curto via Web Audio API + vibração ao encerrar o descanso
+function triggerRestCompleteCue(): void {
+  try {
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      navigator.vibrate?.([180, 90, 180]);
+    }
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.36);
+  } catch {
+    // Ignora se autoplay estiver bloqueado no dispositivo
+  }
+}
+
+export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
+  userId,
+  plan,
+  day,
+  onClose,
+  onCompleted,
+}) => {
+  const draftKey = `repup:draft:${userId}:${plan.id}:${day.id}`;
+
+  const startedAtRef = useRef<number>(Date.now());
+  const [startedDate] = useState<string>(() => getLocalDateString());
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  const [restSecondsLeft, setRestSecondsLeft] = useState(0);
+  const [restDoneBanner, setRestDoneBanner] = useState(false);
+
+  const [exercises, setExercises] = useState<EditableExercise[]>(() => {
+    // Tenta restaurar rascunho em andamento salvo localmente
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            startedAt: number;
+            exercises: EditableExercise[];
+          };
+          if (Array.isArray(parsed.exercises) && parsed.exercises.length > 0) {
+            startedAtRef.current = parsed.startedAt || Date.now();
+            return parsed.exercises;
+          }
+        }
+      } catch {
+        // Ignora rascunho corrompido
+      }
+    }
+
+    return day.exercises.map((ex) => {
+      const trackingType = detectTrackingType(ex.reps);
+      const defaultNum = parseDefaultNumber(ex.reps);
+      const defaultWeight =
+        ex.suggestedWeightKg !== undefined ? String(ex.suggestedWeightKg) : "0";
+      return {
+        exerciseId: ex.id,
+        name: ex.name,
+        muscleGroup: ex.muscleGroup,
+        trackingType,
+        targetLabel: `${ex.sets}x${ex.reps}`,
+        restSeconds: ex.restSeconds,
+        notes: ex.notes,
+        sets: Array.from({ length: ex.sets }, (_, i) => ({
+          setNumber: i + 1,
+          reps: defaultNum,
+          weightKg: defaultWeight,
+          completed: false,
+        })),
+      };
+    });
+  });
+
+  const [finishStep, setFinishStep] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const [mood, setMood] = useState<WorkoutMood>("fire");
+  const [notes, setNotes] = useState("");
+  const [sharedToFeed, setSharedToFeed] = useState(true);
+  const [useStartDateOnCrossMidnight, setUseStartDateOnCrossMidnight] =
+    useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [celebrationStreak, setCelebrationStreak] =
+    useState<StreakStats | null>(null);
+
+  useBodyScrollLock(true);
+
+  // Salva rascunho automaticamente para proteger contra refresh acidental
+  useEffect(() => {
+    if (celebrationStreak) return;
+    try {
+      localStorage.setItem(
+        draftKey,
+        JSON.stringify({ startedAt: startedAtRef.current, exercises }),
+      );
+    } catch {
+      // Ignora indisponibilidade de storage
+    }
+  }, [draftKey, exercises, celebrationStreak]);
+
+  // Relógios baseados em Date.now() (não congelam quando a tela bloqueia)
+  useEffect(() => {
+    if (celebrationStreak) return;
+    const tick = () => {
+      setElapsedSeconds(
+        Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000)),
+      );
+      if (restEndsAt !== null) {
+        const remaining = Math.ceil((restEndsAt - Date.now()) / 1000);
+        if (remaining <= 0) {
+          setRestEndsAt(null);
+          setRestSecondsLeft(0);
+          setRestDoneBanner(true);
+          triggerRestCompleteCue();
+        } else {
+          setRestSecondsLeft(remaining);
+        }
+      }
+    };
+
+    tick();
+    const id = setInterval(tick, 500);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [restEndsAt, celebrationStreak]);
+
+  useEffect(() => {
+    if (!restDoneBanner) return;
+    const id = setTimeout(() => setRestDoneBanner(false), 5000);
+    return () => clearTimeout(id);
+  }, [restDoneBanner]);
+
+  const { completedSets, totalSets, totalVolumeKg } = useMemo(() => {
+    let done = 0;
+    let total = 0;
+    let vol = 0;
+    for (const ex of exercises) {
+      for (const s of ex.sets) {
+        total += 1;
+        if (s.completed) {
+          done += 1;
+          // Exercícios baseados em tempo não inflam tonelagem
+          if (ex.trackingType === "reps") {
+            const w = parseBrNumber(s.weightKg);
+            const r = parseBrNumber(s.reps);
+            if (Number.isFinite(w) && Number.isFinite(r) && w > 0 && r > 0) {
+              vol += w * r;
+            }
+          }
+        }
+      }
+    }
+    return {
+      completedSets: done,
+      totalSets: total,
+      totalVolumeKg: Math.round(vol),
+    };
+  }, [exercises]);
+
+  const progressPct =
+    totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0;
+
+  // Updater puro (dispara timer de descanso fora do callback do setState)
+  const toggleSet = (exIdx: number, setIdx: number) => {
+    const targetEx = exercises[exIdx];
+    const targetSet = targetEx?.sets[setIdx];
+    if (!targetEx || !targetSet) return;
+    const willComplete = !targetSet.completed;
+
+    setExercises((prev) =>
+      prev.map((ex, i) =>
+        i !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, j) =>
+                j === setIdx ? { ...s, completed: willComplete } : s,
+              ),
+            },
+      ),
+    );
+
+    if (willComplete) {
+      setRestDoneBanner(false);
+      setRestEndsAt(Date.now() + targetEx.restSeconds * 1000);
+      setRestSecondsLeft(targetEx.restSeconds);
+    }
+  };
+
+  const updateSetField = (
+    exIdx: number,
+    setIdx: number,
+    field: "weightKg" | "reps",
+    value: string,
+  ) => {
+    setExercises((prev) =>
+      prev.map((ex, i) =>
+        i !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets.map((s, j) =>
+                j === setIdx ? { ...s, [field]: value } : s,
+              ),
+            },
+      ),
+    );
+  };
+
+  const addExtraSet = (exIdx: number) => {
+    setExercises((prev) =>
+      prev.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        const last = ex.sets[ex.sets.length - 1];
+        return {
+          ...ex,
+          sets: [
+            ...ex.sets,
+            {
+              setNumber: ex.sets.length + 1,
+              reps: last?.reps ?? "10",
+              weightKg: last?.weightKg ?? "0",
+              completed: false,
+              isExtra: true,
+            },
+          ],
+        };
+      }),
+    );
+  };
+
+  const removeExtraSet = (exIdx: number, setIdx: number) => {
+    setExercises((prev) =>
+      prev.map((ex, i) =>
+        i !== exIdx
+          ? ex
+          : {
+              ...ex,
+              sets: ex.sets
+                .filter((_, j) => j !== setIdx)
+                .map((s, idx) => ({ ...s, setNumber: idx + 1 })),
+            },
+      ),
+    );
+  };
+
+  const handleRequestClose = () => {
+    if (completedSets > 0 || elapsedSeconds > 30) {
+      setDiscardConfirmOpen(true);
+    } else {
+      localStorage.removeItem(draftKey);
+      onClose();
+    }
+  };
+
+  const handleConfirmDiscard = () => {
+    localStorage.removeItem(draftKey);
+    onClose();
+  };
+
+  const nowTodayStr = getLocalDateString();
+  const crossedMidnight = nowTodayStr !== startedDate;
+
+  const handleConfirmFinish = async () => {
+    if (completedSets === 0) {
+      setSaveError("Marque pelo menos 1 série concluída antes de finalizar.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError("");
+
+    const completedExercises: CompletedExerciseLog[] = exercises
+      .map((ex) => ({
+        exerciseId: ex.exerciseId,
+        name: ex.name,
+        muscleGroup: ex.muscleGroup,
+        trackingType: ex.trackingType,
+        sets: ex.sets
+          .filter((s) => s.completed)
+          .map((s) => ({
+            setNumber: s.setNumber,
+            reps: Math.max(0, Math.round(parseBrNumber(s.reps) || 0)),
+            weightKg: Math.max(
+              0,
+              Number((parseBrNumber(s.weightKg) || 0).toFixed(1)),
+            ),
+            completed: true,
+          })),
+      }))
+      .filter((ex) => ex.sets.length > 0);
+
+    const performedDate =
+      crossedMidnight && useStartDateOnCrossMidnight
+        ? startedDate
+        : nowTodayStr;
+
+    try {
+      const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+      const res = await fetch("/api/workouts/logs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          planId: plan.id,
+          planTitle: plan.title,
+          dayName: day.name,
+          performedDate,
+          today: nowTodayStr,
+          durationMinutes,
+          totalVolumeKg,
+          completedSets,
+          totalSets,
+          notes: notes.trim(),
+          mood,
+          sharedToFeed,
+          completedExercises,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSaveError(
+          data.erro || data.error || "Não foi possível registrar seu treino.",
+        );
+        return;
+      }
+
+      localStorage.removeItem(draftKey);
+      if (data.streak) {
+        setCelebrationStreak(data.streak);
+        await onCompleted(data.streak);
+      } else {
+        onClose();
+      }
+    } catch {
+      setSaveError(
+        "Erro de conexão ao salvar. Seu progresso local foi preservado.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Tela técnica pós-conclusão
+  if (celebrationStreak) {
+    return (
+      <div className="modal-backdrop" role="dialog" aria-modal="true">
+        <div className="celebration-card stack-md">
+          <div className="celebration-header">
+            <span className="section-kicker">
+              <span className="status-dot status-dot--success" aria-hidden="true" />
+              Sessão registrada
+            </span>
+          </div>
+
+          <div className="celebration-metric">
+            <strong className="num">
+              {String(celebrationStreak.currentStreak).padStart(2, "0")}d
+            </strong>
+            <span className="muted-text">Sequência atual</span>
+          </div>
+
+          <p className="muted-text mono">
+            {String(completedSets).padStart(2, "0")}/
+            {String(totalSets).padStart(2, "0")} séries
+            {totalVolumeKg > 0
+              ? ` · ${totalVolumeKg.toLocaleString("pt-BR")} kg`
+              : ""}
+          </p>
+
+          <div className="grid-2">
+            <div className="inner-card celebration-stat">
+              <span className="section-kicker">Recorde</span>
+              <strong className="num">
+                {String(celebrationStreak.bestStreak).padStart(2, "0")}d
+              </strong>
+            </div>
+            <div className="inner-card celebration-stat">
+              <span className="section-kicker">Mês atual</span>
+              <strong className="num">
+                {String(celebrationStreak.workoutsThisMonth).padStart(2, "0")}
+              </strong>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn btn--primary btn--full"
+          >
+            Concluir
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="workout-fullscreen"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Treino em andamento"
+    >
+      {/* Topo sticky com relógio mono e barra de progresso 2px */}
+      <header className="workout-header safe-pt">
+        <div className="app-container stack-sm">
+          <div className="row-between">
+            <div className="workout-title-wrap">
+              <span className="section-kicker">{plan.title}</span>
+              <h2>{day.name}</h2>
+            </div>
+
+            <div className="workout-header-right">
+              <span className="workout-clock num">
+                <Clock size={13} strokeWidth={1.75} />
+                {formatElapsedHms(elapsedSeconds)}
+              </span>
+              <button
+                type="button"
+                onClick={handleRequestClose}
+                className="icon-btn icon-btn--compact"
+                aria-label="Fechar treino"
+              >
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            </div>
+          </div>
+
+          <div className="row-between workout-progress-row">
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <span className="num workout-sets-counter">
+              {String(completedSets).padStart(2, "0")}/
+              {String(totalSets).padStart(2, "0")} SÉRIES
+            </span>
+          </div>
+        </div>
+      </header>
+
+      {/* Faixa de descanso ativo */}
+      {restSecondsLeft > 0 && (
+        <div className="rest-banner">
+          <div className="app-container row-between">
+            <div className="rest-banner-left">
+              <span className="section-kicker rest-kicker">
+                <Timer size={13} strokeWidth={1.75} />
+                Descanso ativo
+              </span>
+              <strong className="num rest-clock">
+                {formatRestMs(restSecondsLeft)}
+              </strong>
+            </div>
+            <div className="row-wrap">
+              <button
+                type="button"
+                onClick={() =>
+                  setRestEndsAt((prev) => (prev ?? Date.now()) + 15_000)
+                }
+                className="btn btn--secondary btn--sm num"
+              >
+                +15s
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRestEndsAt(null);
+                  setRestSecondsLeft(0);
+                }}
+                className="btn btn--primary btn--sm"
+              >
+                <SkipForward size={13} strokeWidth={1.75} />
+                Pular
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {restDoneBanner && (
+        <div className="rest-banner rest-banner--done">
+          <div className="app-container row-between">
+            <strong className="rest-done-text">
+              Descanso concluído. Próxima série.
+            </strong>
+            <button
+              type="button"
+              onClick={() => setRestDoneBanner(false)}
+              className="btn btn--secondary btn--sm"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Corpo rolável */}
+      <div className="workout-body">
+        <div className="app-container stack-md">
+          {!finishStep ? (
+            exercises.map((ex, exIdx) => {
+              const isTimeBased = ex.trackingType !== "reps";
+              const unitLabel =
+                ex.trackingType === "minutes"
+                  ? "TEMPO (MIN)"
+                  : ex.trackingType === "seconds"
+                    ? "TEMPO (SEG)"
+                    : "REPS";
+
+              return (
+                <article key={ex.exerciseId} className="exercise-block">
+                  <div className="exercise-block-head">
+                    <div className="exercise-title-line">
+                      <span className="num exercise-index">
+                        {String(exIdx + 1).padStart(2, "0")}
+                      </span>
+                      <h3>{ex.name}</h3>
+                    </div>
+                    <p className="muted-text mono exercise-meta">
+                      {ex.muscleGroup} · Meta: {ex.targetLabel} · Descanso:{" "}
+                      {ex.restSeconds}s
+                    </p>
+                    {ex.notes && (
+                      <p className="muted-text exercise-note">{ex.notes}</p>
+                    )}
+                  </div>
+
+                  {/* Tabela densa de séries */}
+                  <div className="set-table">
+                    <div
+                      className={`set-table-head set-grid ${
+                        isTimeBased ? "set-grid--time" : ""
+                      }`}
+                    >
+                      <div>SÉRIE</div>
+                      {!isTimeBased && <div>CARGA (KG)</div>}
+                      <div>{unitLabel}</div>
+                      <div>OK</div>
+                    </div>
+
+                    {ex.sets.map((s, setIdx) => (
+                      <div
+                        key={s.setNumber}
+                        className={`set-row set-grid ${
+                          isTimeBased ? "set-grid--time" : ""
+                        } ${s.completed ? "done" : ""}`}
+                      >
+                        <div className="set-index-cell num">
+                          <span>{String(s.setNumber).padStart(2, "0")}</span>
+                          {s.isExtra && !s.completed && (
+                            <button
+                              type="button"
+                              onClick={() => removeExtraSet(exIdx, setIdx)}
+                              aria-label="Remover série extra"
+                              className="set-remove-btn"
+                            >
+                              <Trash2 size={12} strokeWidth={1.75} />
+                            </button>
+                          )}
+                        </div>
+
+                        {!isTimeBased && (
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={s.weightKg}
+                            onChange={(e) =>
+                              updateSetField(
+                                exIdx,
+                                setIdx,
+                                "weightKg",
+                                e.target.value,
+                              )
+                            }
+                            aria-label={`Carga da série ${s.setNumber}`}
+                            className="input-control set-input num"
+                          />
+                        )}
+
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={s.reps}
+                          onChange={(e) =>
+                            updateSetField(exIdx, setIdx, "reps", e.target.value)
+                          }
+                          aria-label={`${unitLabel} da série ${s.setNumber}`}
+                          className="input-control set-input num"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => toggleSet(exIdx, setIdx)}
+                          className={`set-check-btn ${s.completed ? "done" : ""}`}
+                          aria-label={`Marcar série ${s.setNumber}`}
+                        >
+                          <Check size={16} strokeWidth={2.5} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => addExtraSet(exIdx)}
+                    className="add-set-btn"
+                  >
+                    <Plus size={13} strokeWidth={1.75} />
+                    Adicionar série
+                  </button>
+                </article>
+              );
+            })
+          ) : (
+            <section className="surface-card stack-md">
+              <div>
+                <span className="section-kicker">Finalização</span>
+                <h3 className="finish-title">Registrar sessão</h3>
+                <p className="muted-text mono">
+                  {String(completedSets).padStart(2, "0")}/
+                  {String(totalSets).padStart(2, "0")} séries
+                  {totalVolumeKg > 0
+                    ? ` · Volume: ${totalVolumeKg.toLocaleString("pt-BR")} kg`
+                    : ""}
+                </p>
+              </div>
+
+              {saveError && (
+                <div className="error-box" role="alert">
+                  {saveError}
+                </div>
+              )}
+
+              {crossedMidnight && (
+                <label className="warning-box check-row-label">
+                  <input
+                    type="checkbox"
+                    checked={useStartDateOnCrossMidnight}
+                    onChange={(e) =>
+                      setUseStartDateOnCrossMidnight(e.target.checked)
+                    }
+                    className="accent-checkbox"
+                  />
+                  <span>
+                    Sessão iniciada antes da meia-noite (
+                    {formatDatePtBr(startedDate)}). Manter data de início para
+                    preservar a sequência de ontem?
+                  </span>
+                </label>
+              )}
+
+              <div className="field-group">
+                <label>Percepção da sessão</label>
+                <div className="grid-2">
+                  {(Object.keys(MOOD_META) as WorkoutMood[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setMood(m)}
+                      className={`choice-card choice-card--center ${mood === m ? "active" : ""}`}
+                    >
+                      <strong>{MOOD_META[m].label}</strong>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="finish-notes">Observações da sessão</label>
+                <textarea
+                  id="finish-notes"
+                  rows={3}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Ex.: Última carga 60 kg, execução controlada"
+                  className="input-control"
+                />
+              </div>
+
+              <label className="inner-card row-between check-row-label">
+                <div>
+                  <strong className="check-row-title">
+                    Compartilhar no feed do grupo
+                  </strong>
+                  <p className="muted-text">
+                    Exibe este registro nas atividades recentes
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={sharedToFeed}
+                  onChange={(e) => setSharedToFeed(e.target.checked)}
+                  className="accent-checkbox"
+                />
+              </label>
+
+              <div className="grid-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFinishStep(false);
+                    setSaveError("");
+                  }}
+                  className="btn btn--secondary"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleConfirmFinish}
+                  className="btn btn--primary"
+                >
+                  {saving ? "Salvando..." : "Confirmar registro"}
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* Rodapé sticky com volume mono e CTA */}
+      {!finishStep && (
+        <footer className="workout-footer">
+          <div className="app-container row-between">
+            <div className="workout-volume mono">
+              <span className="muted-text">VOLUME:</span>{" "}
+              <strong>{totalVolumeKg.toLocaleString("pt-BR")} KG</strong>
+            </div>
+            <button
+              type="button"
+              disabled={completedSets === 0}
+              onClick={() => {
+                setSaveError("");
+                setFinishStep(true);
+              }}
+              className="btn btn--primary"
+            >
+              Finalizar treino
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {/* Modal de confirmação antes de descartar treino em andamento */}
+      {discardConfirmOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Descartar treino"
+        >
+          <div className="modal-sheet stack-md">
+            <div className="row-wrap">
+              <AlertTriangle size={18} strokeWidth={1.75} className="text-warning" />
+              <h3 className="modal-title">Descartar sessão em andamento?</h3>
+            </div>
+            <p className="muted-text">
+              Você marcou <span className="num">{completedSets}</span>{" "}
+              {completedSets === 1 ? "série" : "séries"}. Sair agora descarta o
+              progresso desta sessão.
+            </p>
+            <div className="grid-2">
+              <button
+                type="button"
+                onClick={() => setDiscardConfirmOpen(false)}
+                className="btn btn--primary"
+              >
+                Continuar treino
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDiscard}
+                className="btn btn--danger"
+              >
+                Descartar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
