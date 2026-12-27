@@ -1124,7 +1124,6 @@ snapshots:
       data-uri-to-buffer: 4.0.1
       fetch-blob: 3.2.0
       formdata-polyfill: 4.0.10
-    transitivePeerDependencies: {}
 
   p-retry@4.6.2:
     dependencies:
@@ -1208,7 +1207,7 @@ snapshots:
       '@img/sharp-linux-s390x': 0.35.6
       '@img/sharp-linux-x64': 0.35.6
       '@img/sharp-linuxmusl-arm64': 0.35.6
-      '@img/sharp-linuxmusl-x64': 1.3.5
+      '@img/sharp-linuxmusl-x64': 0.35.6
       '@img/sharp-webcontainers-wasm32': 0.35.6
       '@img/sharp-win32-arm64': 0.35.6
       '@img/sharp-win32-ia32': 0.35.6
