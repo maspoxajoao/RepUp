@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.repup_maspoxajoaos_projects.twa",
+      "sha256_cert_fingerprints": [
+        "73:92:F4:C6:1D:9B:1C:DF:71:F4:9D:BA:2C:0A:53:43:56:E7:14:FF:53:12:CB:E9:02:C1:CD:80:45:C7:DE:98"
+      ]
+    }
+  }
+]
