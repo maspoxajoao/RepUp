@@ -347,7 +347,7 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
                 const hasRange =
                   p.minWeightKg > 0 && p.minWeightKg < p.maxWeightKg;
                 return (
-                  <div key={p.logId} className="tabular-row">
+                  <div key={p.logId} className="tabular-row progress-session-row">
                     <span className="mono muted-text">
                       {(dateTotals.get(p.date) || 1) > 1
                         ? label

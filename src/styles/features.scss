@@ -679,3 +679,285 @@
 .modal-sheet--wide {
   max-width: 560px;
 }
+
+// ============================================================
+// Sub-abas (Grupos / Amigos / Alunos e abas do perfil) + toolbar mobile
+// ============================================================
+.subtab-bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: $radius-sm;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.subtab-item {
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: $radius-xs;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color $transition-fast, color $transition-fast;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+
+  &.active {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+}
+
+.group-chip-row:empty {
+  display: none;
+}
+
+.plan-owner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: $radius-xs;
+  transition: background-color $transition-fast, color $transition-fast;
+
+  &:hover {
+    background: var(--bg-elevated);
+
+    .plan-owner-name {
+      color: var(--accent);
+    }
+  }
+}
+
+@media (max-width: 480px) {
+  .plans-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+
+    .btn {
+      width: 100%;
+    }
+  }
+}
+
+// ============================================================
+// Responsividade mobile global (320px–520px) em todas as telas
+// ============================================================
+html,
+body,
+.app-shell,
+.app-main {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+input.input-control,
+select.input-control,
+textarea.input-control {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.editor-metrics-grid,
+.telemetry-triad,
+.progress-kpi-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.segmented-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+
+  button {
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.week-grid--compact {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.exercise-list-left {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.prescription-cell {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.home-plan-switcher select {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.profile-modal-identity,
+.profile-modal-meta {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.progress-chart-box {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.role-select {
+  min-width: 92px;
+  max-width: 112px;
+  width: auto;
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 4px 6px;
+}
+
+@media (max-width: 520px) {
+  .plans-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+
+    .plans-subtabs {
+      width: 100%;
+    }
+
+    .btn {
+      width: 100%;
+    }
+  }
+
+  .bottom-nav-inner {
+    gap: 2px;
+  }
+
+  .nav-item {
+    min-width: 0;
+    padding: 6px 2px;
+    font-size: 10px;
+
+    span {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .home-quick-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .streak-compact-head {
+    flex-wrap: wrap;
+  }
+
+  .history-entry-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .set-table-head,
+  .set-row {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .set-grid {
+    grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1fr) 38px;
+    gap: 6px;
+
+    &--time {
+      grid-template-columns: 32px minmax(0, 1fr) 38px;
+      gap: 6px;
+    }
+  }
+
+  .set-row .set-input {
+    width: 100%;
+    min-width: 0;
+    padding: 6px 4px;
+    font-size: 14px;
+  }
+
+  .modal-sheet {
+    max-width: 100%;
+    width: 100%;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+  }
+
+  .demo-strip .demo-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
+@media (max-width: 420px) {
+  .telemetry-cell,
+  .progress-kpi-cell {
+    padding: 10px 8px;
+    min-width: 0;
+
+    strong {
+      font-size: 14px;
+    }
+  }
+
+  .progress-session-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .invite-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (max-width: 380px) {
+  .home-featured-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .subtab-item {
+    font-size: 11px;
+    padding: 0 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  .member-inline-form {
+    flex-wrap: wrap;
+
+    .btn {
+      width: 100%;
+    }
+  }
+
+  .demo-strip .demo-grid {
+    grid-template-columns: 1fr;
+  }
+}

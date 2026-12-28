@@ -15,6 +15,7 @@ import {
   Send,
   ThumbsUp,
   UserMinus,
+  UserPlus,
   X,
   Copy,
 } from "lucide-react";
@@ -80,6 +81,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
     label: string;
   } | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [addingFriend, setAddingFriend] = useState(false);
 
   useBodyScrollLock(true);
   useEscapeKey(true, onClose);
@@ -152,6 +154,40 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
       setError("Erro de conexão ao atribuir planilha.");
     } finally {
       setAssigning(false);
+    }
+  };
+
+  const handleAddFriend = async () => {
+    if (!detail) return;
+    setAddingFriend(true);
+    setError("");
+    setActionMsg("");
+    try {
+      const res = await fetch("/api/connections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: detail.profile.username,
+          relationType: "friend",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(
+          data.erro || data.error || "Não foi possível enviar convite de amizade.",
+        );
+        return;
+      }
+      setActionMsg(
+        data.connection?.status === "accepted"
+          ? "Conexão aceita."
+          : "Convite de amizade enviado.",
+      );
+      await Promise.all([loadDetail(), onRefresh()]);
+    } catch {
+      setError("Erro de conexão ao enviar convite.");
+    } finally {
+      setAddingFriend(false);
     }
   };
 
@@ -331,9 +367,23 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
 
             {/* Ações rápidas */}
             {(canAssign ||
+              (!detail.relationship.isSelf && !detail.relationship.isFriend) ||
               detail.relationship.friendConnectionId ||
               detail.relationship.studentConnectionId) && (
               <div className="row-wrap member-quick-actions">
+                {!detail.relationship.isSelf &&
+                  !detail.relationship.isFriend && (
+                    <button
+                      type="button"
+                      disabled={addingFriend}
+                      onClick={handleAddFriend}
+                      className="btn btn--primary btn--sm"
+                    >
+                      <UserPlus size={13} strokeWidth={1.75} />
+                      {addingFriend ? "Enviando..." : "Adicionar amigo"}
+                    </button>
+                  )}
+
                 {canAssign && (
                   <button
                     type="button"

@@ -509,6 +509,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onStartWorkout={(plan, day) => setActiveSession({ plan, day })}
                 onRefresh={() => fetchAllData()}
                 onNavigateToGenerator={() => setTab("generator")}
+                onOpenMemberProfile={(id) => setHomeMemberId(id)}
               />
             )}
             {tab === "generator" && (
