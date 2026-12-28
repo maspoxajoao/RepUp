@@ -39,6 +39,18 @@ import {
 } from "@/services/GeminiPlanService";
 import { calculateImc, parseBrNumber } from "@/services/ImcService";
 import {
+  clearOfflineSession,
+  enqueuePendingWorkout,
+  flushPendingWorkouts,
+  loadOfflineSession,
+  loadOfflineSnapshot,
+  loadPendingWorkouts,
+  mergeLogsWithPending,
+  saveOfflineSession,
+  saveOfflineSnapshot,
+  type StorageLike,
+} from "@/services/OfflineStore";
+import {
   buildExerciseProgressReport,
   buildOverallVolumeSeries,
   calculateEstimated1Rm,
@@ -1524,5 +1536,154 @@ describe("Conexões, Grupos de Amigos e Acompanhamento de Personal", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("OfflineStore — Cache Local e Fila de Sincronização Offline", () => {
+  function createMemoryStorage(): StorageLike {
+    const map = new Map<string, string>();
+    return {
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v);
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+  }
+
+  const baseUser = {
+    id: "u-off-1",
+    email: "atleta@repup.app",
+    username: "atleta_off",
+    displayName: "Atleta Offline",
+    avatarColor: "#D4FF00",
+    heightCm: 175,
+    weightKg: 75,
+    goal: "hypertrophy" as const,
+    role: "MEMBER" as const,
+    timezone: "America/Sao_Paulo",
+    createdAt: "2026-12-27T12:00:00Z",
+  };
+
+  const baseCaps = {
+    storageMode: "supabase" as const,
+    aiMode: "gemini" as const,
+    geminiModel: "gemini-2.5-flash",
+  };
+
+  it("salvaSessaoESnapshotIsoladosPorUsuario", () => {
+    const store = createMemoryStorage();
+    saveOfflineSession(baseUser, baseCaps, store);
+    assert.equal(loadOfflineSession(store)?.user.id, "u-off-1");
+
+    saveOfflineSnapshot(
+      "u-off-1",
+      {
+        myPlans: [],
+        sharedWithMe: [],
+        myLogs: [],
+        friendsFeed: [],
+        friends: [],
+        allUsers: [],
+        connections: { accepted: [], incoming: [], outgoing: [] },
+        groups: [],
+      },
+      store,
+    );
+
+    assert.ok(loadOfflineSnapshot("u-off-1", store));
+    assert.equal(loadOfflineSnapshot("u-outro", store), null);
+
+    clearOfflineSession(store);
+    assert.equal(loadOfflineSession(store), null);
+  });
+
+  it("enfileiraMesclaNoStreakESincronizaFifoTratandoRede401E400", async () => {
+    const store = createMemoryStorage();
+    const makePayload = (dayName: string) => ({
+      planId: null,
+      planTitle: "Treino Offline",
+      dayName,
+      performedDate: "2026-12-27",
+      today: "2026-12-27",
+      durationMinutes: 45,
+      totalVolumeKg: 1200,
+      completedSets: 3,
+      totalSets: 3,
+      notes: "",
+      mood: "strong" as const,
+      sharedToFeed: true,
+      completedExercises: [],
+    });
+
+    enqueuePendingWorkout(baseUser, makePayload("Treino 1"), store);
+    enqueuePendingWorkout(baseUser, makePayload("Treino 2"), store);
+
+    const pending = loadPendingWorkouts(baseUser.id, store);
+    assert.equal(pending.length, 2);
+
+    const merged = mergeLogsWithPending([], pending);
+    assert.equal(merged.length, 2);
+    const streak = calculateStreakStats(merged, "2026-12-27");
+    assert.equal(streak.currentStreak, 1);
+    assert.equal(streak.trainedToday, true);
+    assert.equal(streak.totalWorkouts, 2);
+
+    // Erro de rede preserva toda a fila
+    const netFail = await flushPendingWorkouts(baseUser.id, {
+      storage: store,
+      today: "2026-12-27",
+      fetchFn: async () => {
+        throw new Error("offline");
+      },
+    });
+    assert.equal(netFail.networkFailed, true);
+    assert.equal(netFail.syncedCount, 0);
+    assert.equal(netFail.remaining.length, 2);
+
+    // 401 pausa sem apagar a fila
+    const authFail = await flushPendingWorkouts(baseUser.id, {
+      storage: store,
+      today: "2026-12-27",
+      fetchFn: async () => new Response("{}", { status: 401 }),
+    });
+    assert.equal(authFail.authExpired, true);
+    assert.equal(authFail.remaining.length, 2);
+
+    // 1º item retorna 201 (removido FIFO) e 2º retorna 400 (grava lastError e permanece)
+    const sentNames: string[] = [];
+    const mixed = await flushPendingWorkouts(baseUser.id, {
+      storage: store,
+      today: "2026-12-27",
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as { dayName: string };
+        sentNames.push(body.dayName);
+        if (body.dayName === "Treino 1") {
+          return new Response("{}", { status: 201 });
+        }
+        return new Response(JSON.stringify({ erro: "Data inválida." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+    assert.deepEqual(sentNames, ["Treino 1", "Treino 2"]);
+    assert.equal(mixed.syncedCount, 1);
+    assert.equal(mixed.remaining.length, 1);
+    assert.equal(mixed.remaining[0].lastError, "Data inválida.");
+
+    // Próximo flush não entra em loop no item com lastError
+    let retried = false;
+    await flushPendingWorkouts(baseUser.id, {
+      storage: store,
+      today: "2026-12-27",
+      fetchFn: async () => {
+        retried = true;
+        return new Response("{}", { status: 201 });
+      },
+    });
+    assert.equal(retried, false);
   });
 });
