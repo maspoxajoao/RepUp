@@ -3,8 +3,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   Check,
   Clock,
+  Image as ImageIcon,
   Link2,
   Plus,
   SkipForward,
@@ -24,6 +26,11 @@ import type {
   WorkoutPlan,
 } from "@/domain/types";
 import { useBodyScrollLock } from "@/hooks/useMobileUx";
+import {
+  blobToDataUrl,
+  compressWorkoutPhoto,
+  type CompressedPhotoResult,
+} from "@/services/ImageCompressor";
 import { parseBrNumber } from "@/services/ImcService";
 import type { OfflineWorkoutPayload } from "@/services/OfflineStore";
 import { getLastExercisePerformanceMap } from "@/services/ProgressService";
@@ -195,6 +202,13 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const [mood, setMood] = useState<WorkoutMood>("fire");
   const [notes, setNotes] = useState("");
   const [sharedToFeed, setSharedToFeed] = useState(true);
+  const [selectedPhoto, setSelectedPhoto] =
+    useState<CompressedPhotoResult | null>(null);
+  const [photoSharedToFeed, setPhotoSharedToFeed] = useState(false);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const [useStartDateOnCrossMidnight, setUseStartDateOnCrossMidnight] =
     useState(true);
   const [saving, setSaving] = useState(false);
@@ -204,6 +218,46 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const [savedOffline, setSavedOffline] = useState(false);
 
   useBodyScrollLock(true);
+
+  useEffect(() => {
+    return () => {
+      if (selectedPhoto?.previewUrl) {
+        URL.revokeObjectURL(selectedPhoto.previewUrl);
+      }
+    };
+  }, [selectedPhoto?.previewUrl]);
+
+  const handlePhotoPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setPhotoError("");
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressWorkoutPhoto(file, 1080);
+      setSelectedPhoto((prev) => {
+        if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+        return compressed;
+      });
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível processar a imagem.",
+      );
+    } finally {
+      setCompressingPhoto(false);
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    setSelectedPhoto((prev) => {
+      if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+    setPhotoSharedToFeed(false);
+    setPhotoError("");
+  };
 
   // Salva rascunho automaticamente para proteger contra refresh acidental
   useEffect(() => {
@@ -420,6 +474,29 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         : nowTodayStr;
 
     const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+    const saveOfflineWithPhoto = async (
+      basePayload: OfflineWorkoutPayload,
+    ) => {
+      if (!onSaveOffline) return null;
+      let offlinePhotoDataUrl: string | null = null;
+      if (selectedPhoto && selectedPhoto.blob.size <= 350 * 1024) {
+        offlinePhotoDataUrl = await blobToDataUrl(selectedPhoto.blob).catch(
+          () => null,
+        );
+      }
+      const offlineStreak = onSaveOffline({
+        ...basePayload,
+        photoPath: null,
+        photoSharedToFeed: Boolean(offlinePhotoDataUrl && photoSharedToFeed),
+        offlinePhotoDataUrl,
+      });
+      localStorage.removeItem(draftKey);
+      setSavedOffline(true);
+      setCelebrationStreak(offlineStreak);
+      await onCompleted(offlineStreak);
+      return offlineStreak;
+    };
+
     const payload: OfflineWorkoutPayload = {
       planId: plan.id,
       planTitle: plan.title,
@@ -433,24 +510,46 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       notes: notes.trim(),
       mood,
       sharedToFeed,
+      photoPath: null,
+      photoSharedToFeed: Boolean(selectedPhoto && photoSharedToFeed),
       completedExercises,
     };
 
     if (typeof navigator !== "undefined" && !navigator.onLine && onSaveOffline) {
-      const offlineStreak = onSaveOffline(payload);
-      localStorage.removeItem(draftKey);
-      setSavedOffline(true);
-      setCelebrationStreak(offlineStreak);
+      await saveOfflineWithPhoto(payload);
       setSaving(false);
-      await onCompleted(offlineStreak);
       return;
     }
 
     try {
+      let uploadedPhotoPath: string | null = null;
+      if (selectedPhoto) {
+        const formData = new FormData();
+        formData.append("file", selectedPhoto.file);
+        const upRes = await fetch("/api/workouts/photos", {
+          method: "POST",
+          body: formData,
+        });
+        const upData = await upRes.json().catch(() => ({}));
+        if (!upRes.ok) {
+          setSaveError(
+            upData.erro ||
+              upData.error ||
+              "Não foi possível enviar a foto de evolução.",
+          );
+          return;
+        }
+        uploadedPhotoPath = upData.photoPath || null;
+      }
+
       const res = await fetch("/api/workouts/logs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          photoPath: uploadedPhotoPath,
+          photoSharedToFeed: Boolean(uploadedPhotoPath && photoSharedToFeed),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -470,11 +569,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       }
     } catch {
       if (onSaveOffline) {
-        const offlineStreak = onSaveOffline(payload);
-        localStorage.removeItem(draftKey);
-        setSavedOffline(true);
-        setCelebrationStreak(offlineStreak);
-        await onCompleted(offlineStreak);
+        await saveOfflineWithPhoto(payload);
         return;
       }
       setSaveError(
@@ -932,6 +1027,107 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   placeholder="Ex.: Última carga 60 kg, execução controlada"
                   className="input-control"
                 />
+              </div>
+
+              {/* Foto de evolução opcional (privada por padrão) */}
+              <div className="photo-picker-box stack-sm">
+                <div className="row-between">
+                  <div>
+                    <strong className="check-row-title">
+                      Foto de evolução (opcional)
+                    </strong>
+                    <p className="muted-text">
+                      Comprimida no celular (~120 KB) antes do envio
+                    </p>
+                  </div>
+                  {selectedPhoto && (
+                    <span className="badge badge--muted mono">
+                      {selectedPhoto.sizeKb} KB
+                    </span>
+                  )}
+                </div>
+
+                {photoError && (
+                  <div className="error-box" role="alert">
+                    {photoError}
+                  </div>
+                )}
+
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePhotoPicked}
+                  className="sr-only-input"
+                  aria-label="Tirar foto com a câmera"
+                />
+                <input
+                  ref={galleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoPicked}
+                  className="sr-only-input"
+                  aria-label="Escolher foto da galeria"
+                />
+
+                {selectedPhoto ? (
+                  <div className="stack-sm">
+                    <div className="photo-preview-wrap">
+                      <img
+                        src={selectedPhoto.previewUrl}
+                        alt="Pré-visualização da foto de evolução"
+                        className="photo-preview-img"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        className="btn btn--danger btn--sm photo-remove-btn"
+                      >
+                        <X size={12} strokeWidth={2} />
+                        Remover
+                      </button>
+                    </div>
+
+                    <label className="inner-card row-between check-row-label">
+                      <div>
+                        <strong className="check-row-title">
+                          Mostrar foto no feed dos amigos
+                        </strong>
+                        <p className="muted-text">
+                          Desmarcado = privada, visível só na sua aba Evolução
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={photoSharedToFeed}
+                        onChange={(e) => setPhotoSharedToFeed(e.target.checked)}
+                        className="accent-checkbox"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <div className="grid-2">
+                    <button
+                      type="button"
+                      disabled={compressingPhoto}
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="btn btn--secondary btn--sm"
+                    >
+                      <Camera size={14} strokeWidth={1.75} />
+                      {compressingPhoto ? "Otimizando..." : "Câmera"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={compressingPhoto}
+                      onClick={() => galleryInputRef.current?.click()}
+                      className="btn btn--secondary btn--sm"
+                    >
+                      <ImageIcon size={14} strokeWidth={1.75} />
+                      Galeria
+                    </button>
+                  </div>
+                )}
               </div>
 
               <label className="inner-card row-between check-row-label">

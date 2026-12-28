@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, Flame, Trash2 } from "lucide-react";
 import { FrequencyCalendar } from "@/components/FrequencyCalendar";
+import { PhotoEvolutionPanel } from "@/components/PhotoEvolutionPanel";
 import { ProgressReportPanel } from "@/components/ProgressReportPanel";
 import { MOOD_META } from "@/domain/constants";
 import type {
@@ -42,6 +43,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   onDeleteLog,
 }) => {
   const [subTab, setSubTab] = useState<"history" | "progress">("history");
+  const [evolutionTab, setEvolutionTab] = useState<"loads" | "photos">("loads");
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkoutLog | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -49,6 +51,10 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
   const trackedExercisesCount = useMemo(
     () => buildExerciseProgressReport(myLogs).length,
+    [myLogs],
+  );
+  const photosCount = useMemo(
+    () => myLogs.filter((l) => Boolean(l.photoUrl)).length,
     [myLogs],
   );
 
@@ -158,7 +164,33 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
       </div>
 
       {subTab === "progress" ? (
-        <ProgressReportPanel myLogs={myLogs} />
+        <div className="stack-md">
+          <div className="subtab-bar" role="tablist" aria-label="Evolução">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={evolutionTab === "loads"}
+              onClick={() => setEvolutionTab("loads")}
+              className={`subtab-item ${evolutionTab === "loads" ? "active" : ""}`}
+            >
+              Cargas ({String(trackedExercisesCount).padStart(2, "0")})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={evolutionTab === "photos"}
+              onClick={() => setEvolutionTab("photos")}
+              className={`subtab-item ${evolutionTab === "photos" ? "active" : ""}`}
+            >
+              Fotos ({String(photosCount).padStart(2, "0")})
+            </button>
+          </div>
+          {evolutionTab === "loads" ? (
+            <ProgressReportPanel myLogs={myLogs} />
+          ) : (
+            <PhotoEvolutionPanel myLogs={myLogs} />
+          )}
+        </div>
       ) : (
       /* HISTÓRICO CRONOLÓGICO TABULAR */
       <section className="stack-sm">
@@ -266,6 +298,14 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
                   {isExpanded && (
                     <div className="history-entry-details">
+                      {log.photoUrl && (
+                        <img
+                          src={log.photoUrl}
+                          alt={`Foto do treino ${log.dayName}`}
+                          className="feed-workout-photo"
+                          loading="lazy"
+                        />
+                      )}
                       {visibleExercises.length === 0 ? (
                         <p className="muted-text">
                           Registro resumido (sem séries detalhadas).
