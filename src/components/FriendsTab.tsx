@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { MemberProfileModal } from "@/components/MemberProfileModal";
+import { ClearableTextInput } from "@/components/SmartInputs";
 import { GOAL_META, ROLE_META } from "@/domain/constants";
 import type {
   ConnectionsOverview,
@@ -1016,11 +1017,11 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
               Adicionar amigo por @usuário
             </label>
             <div className="member-inline-form">
-              <input
+              <ClearableTextInput
                 id="add-friend-username"
                 type="text"
                 value={friendUsername}
-                onChange={(e) => setFriendUsername(e.target.value)}
+                onValueChange={setFriendUsername}
                 placeholder="Ex.: @nome_usuario"
                 className="input-control mono"
               />
@@ -1320,11 +1321,11 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
               Vincular aluno por @usuário
             </label>
             <div className="member-inline-form">
-              <input
+              <ClearableTextInput
                 id="add-student-username"
                 type="text"
                 value={studentUsername}
-                onChange={(e) => setStudentUsername(e.target.value)}
+                onValueChange={setStudentUsername}
                 placeholder="Ex.: @nome_aluno"
                 className="input-control mono"
               />
@@ -1473,13 +1474,13 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
 
             <div className="field-group">
               <label htmlFor="group-name-input">Nome do grupo</label>
-              <input
+              <ClearableTextInput
                 id="group-name-input"
                 type="text"
                 required
                 maxLength={60}
                 value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
+                onValueChange={setGroupName}
                 placeholder="Ex.: Turma das 7h"
                 className="input-control"
               />
@@ -1487,12 +1488,12 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
 
             <div className="field-group">
               <label htmlFor="group-desc-input">Descrição (opcional)</label>
-              <input
+              <ClearableTextInput
                 id="group-desc-input"
                 type="text"
                 maxLength={200}
                 value={groupDesc}
-                onChange={(e) => setGroupDesc(e.target.value)}
+                onValueChange={setGroupDesc}
                 placeholder="Ex.: Meta de 4 treinos por semana"
                 className="input-control"
               />
@@ -1580,13 +1581,13 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
 
             <div className="field-group">
               <label htmlFor="invite-code-input">Código de convite</label>
-              <input
+              <ClearableTextInput
                 id="invite-code-input"
                 type="text"
                 required
                 maxLength={16}
                 value={inviteCodeInput}
-                onChange={(e) => setInviteCodeInput(e.target.value.toUpperCase())}
+                onValueChange={(next) => setInviteCodeInput(next.toUpperCase())}
                 placeholder="Ex.: A7K9P2"
                 className="input-control mono"
               />
