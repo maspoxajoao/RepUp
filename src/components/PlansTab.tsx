@@ -44,6 +44,7 @@ interface PlansTabProps {
   onStartWorkout: (plan: WorkoutPlan, day: WorkoutDay) => void;
   onRefresh: () => Promise<void>;
   onNavigateToGenerator: () => void;
+  onOpenMemberProfile?: (memberId: string) => void;
 }
 
 interface DraftExercise {
@@ -95,6 +96,7 @@ export const PlansTab: React.FC<PlansTabProps> = ({
   onStartWorkout,
   onRefresh,
   onNavigateToGenerator,
+  onOpenMemberProfile,
 }) => {
   const [subTab, setSubTab] = useState<"mine" | "shared">("mine");
   const [expandedPlanId, setExpandedPlanId] = useState<string | null>(
@@ -553,7 +555,12 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                 <div className="row-between plan-card-footer">
                   <div className="row-wrap muted-text plan-meta-line">
                     {!isOwner ? (
-                      <>
+                      <button
+                        type="button"
+                        onClick={() => onOpenMemberProfile?.(plan.ownerId)}
+                        className="plan-owner-btn"
+                        aria-label={`Abrir perfil de ${plan.ownerName}`}
+                      >
                         <Avatar
                           name={plan.ownerName}
                           color={plan.ownerAvatarColor}
@@ -562,7 +569,7 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                         <strong className="plan-owner-name">
                           {plan.ownerName}
                         </strong>
-                      </>
+                      </button>
                     ) : plan.visibility === "private" ? (
                       <span className="inline-icon-text">
                         <Lock size={13} strokeWidth={1.6} /> Privada

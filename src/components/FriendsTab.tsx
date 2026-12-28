@@ -669,6 +669,24 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
         </section>
       )}
 
+      {/* Cabeçalho da comunidade com atalho rápido + Amigo */}
+      <div className="row-between">
+        <h1 className="section-title-lg">Comunidade</h1>
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("friends");
+            setTimeout(() => {
+              document.getElementById("add-friend-username")?.focus();
+            }, 40);
+          }}
+          className="btn btn--secondary btn--sm"
+        >
+          <UserPlus size={13} strokeWidth={1.75} />
+          Adicionar amigo
+        </button>
+      </div>
+
       {/* Sub-abas: Grupos | Amigos | Alunos */}
       <div className="subtab-bar" role="tablist" aria-label="Comunidade">
         <button
@@ -708,24 +726,26 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
       {subTab === "groups" && (
         <div className="stack-lg">
           <div className="row-between group-toolbar">
-            <div className="group-chip-row" role="tablist" aria-label="Meus grupos">
-              {groups.map((group) => (
-                <button
-                  key={group.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeGroup?.id === group.id}
-                  onClick={() => {
-                    setSelectedGroupId(group.id);
-                    setAddMemberOpen(false);
-                  }}
-                  className={`group-chip ${activeGroup?.id === group.id ? "active" : ""}`}
-                >
-                  <Users size={12} strokeWidth={1.75} />
-                  <span>{group.name}</span>
-                </button>
-              ))}
-            </div>
+            {groups.length > 0 && (
+              <div className="group-chip-row" role="tablist" aria-label="Meus grupos">
+                {groups.map((group) => (
+                  <button
+                    key={group.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeGroup?.id === group.id}
+                    onClick={() => {
+                      setSelectedGroupId(group.id);
+                      setAddMemberOpen(false);
+                    }}
+                    className={`group-chip ${activeGroup?.id === group.id ? "active" : ""}`}
+                  >
+                    <Users size={12} strokeWidth={1.75} />
+                    <span>{group.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="row-wrap shrink-0">
               <button
