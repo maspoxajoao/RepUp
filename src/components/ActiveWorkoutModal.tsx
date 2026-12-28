@@ -8,6 +8,7 @@ import {
   Clock,
   Image as ImageIcon,
   Link2,
+  Minus,
   Plus,
   SkipForward,
   Timer,
@@ -25,7 +26,11 @@ import type {
   WorkoutMood,
   WorkoutPlan,
 } from "@/domain/types";
-import { useBodyScrollLock } from "@/hooks/useMobileUx";
+import {
+  ClearOnFocusInput,
+  propagateSetWeight,
+} from "@/components/SmartInputs";
+import { useBodyScrollLock, useWakeLock } from "@/hooks/useMobileUx";
 import {
   blobToDataUrl,
   compressWorkoutPhoto,
@@ -53,6 +58,7 @@ interface EditableSet {
   weightKg: string;
   completed: boolean;
   isExtra?: boolean;
+  manualWeightEdited?: boolean;
 }
 
 interface EditableExercise {
@@ -209,6 +215,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const [photoError, setPhotoError] = useState("");
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const repsInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const [useStartDateOnCrossMidnight, setUseStartDateOnCrossMidnight] =
     useState(true);
   const [saving, setSaving] = useState(false);
@@ -218,6 +225,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const [savedOffline, setSavedOffline] = useState(false);
 
   useBodyScrollLock(true);
+  useWakeLock(!celebrationStreak);
 
   useEffect(() => {
     return () => {
@@ -337,8 +345,31 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const progressPct =
     totalSets > 0 ? Math.round((completedSets / totalSets) * 100) : 0;
 
+  const adjustRestTimer = (deltaSeconds: number) => {
+    const baseEndsAt = restEndsAt ?? Date.now();
+    const nextEndsAt = baseEndsAt + deltaSeconds * 1000;
+    const remaining = Math.ceil((nextEndsAt - Date.now()) / 1000);
+    if (remaining <= 0) {
+      setRestEndsAt(null);
+      setRestSecondsLeft(0);
+      setRestDoneBanner(true);
+      triggerRestCompleteCue();
+    } else {
+      setRestDoneBanner(false);
+      setRestEndsAt(nextEndsAt);
+      setRestSecondsLeft(remaining);
+    }
+  };
+
   // Updater puro (dispara timer de descanso fora do callback do setState)
   const toggleSet = (exIdx: number, setIdx: number) => {
+    if (
+      typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+
     const targetEx = exercises[exIdx];
     const targetSet = targetEx?.sets[setIdx];
     if (!targetEx || !targetSet) return;
@@ -369,18 +400,24 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     setIdx: number,
     field: "weightKg" | "reps",
     value: string,
+    isUserInput = true,
   ) => {
     setExercises((prev) =>
-      prev.map((ex, i) =>
-        i !== exIdx
-          ? ex
-          : {
-              ...ex,
-              sets: ex.sets.map((s, j) =>
-                j === setIdx ? { ...s, [field]: value } : s,
-              ),
-            },
-      ),
+      prev.map((ex, i) => {
+        if (i !== exIdx) return ex;
+        if (field === "weightKg") {
+          return {
+            ...ex,
+            sets: propagateSetWeight(ex.sets, setIdx, value, isUserInput),
+          };
+        }
+        return {
+          ...ex,
+          sets: ex.sets.map((s, j) =>
+            j === setIdx ? { ...s, reps: value } : s,
+          ),
+        };
+      }),
     );
   };
 
@@ -399,6 +436,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
               weightKg: last?.weightKg ?? "0",
               completed: false,
               isExtra: true,
+              manualWeightEdited: false,
             },
           ],
         };
@@ -704,12 +742,21 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
             <div className="row-wrap">
               <button
                 type="button"
-                onClick={() =>
-                  setRestEndsAt((prev) => (prev ?? Date.now()) + 15_000)
-                }
+                onClick={() => adjustRestTimer(-15)}
                 className="btn btn--secondary btn--sm num"
+                aria-label="Reduzir descanso em 15 segundos"
               >
-                +15s
+                <Minus size={12} strokeWidth={2} />
+                15s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustRestTimer(15)}
+                className="btn btn--secondary btn--sm num"
+                aria-label="Aumentar descanso em 15 segundos"
+              >
+                <Plus size={12} strokeWidth={2} />
+                15s
               </button>
               <button
                 type="button"
@@ -866,35 +913,58 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                           </div>
 
                           {!isTimeBased && (
-                            <input
+                            <ClearOnFocusInput
                               type="text"
                               inputMode="decimal"
+                              enterKeyHint="next"
+                              numericMode="decimal"
                               value={s.weightKg}
-                              onChange={(e) =>
+                              onValueChange={(next, meta) =>
                                 updateSetField(
                                   exIdx,
                                   setIdx,
                                   "weightKg",
-                                  e.target.value,
+                                  next,
+                                  meta.reason === "input",
                                 )
                               }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  repsInputRefs.current[
+                                    `${exIdx}-${setIdx}`
+                                  ]?.focus();
+                                }
+                              }}
                               aria-label={`Carga da série ${s.setNumber}`}
                               className="input-control set-input num"
                             />
                           )}
 
-                          <input
+                          <ClearOnFocusInput
+                            ref={(el) => {
+                              repsInputRefs.current[`${exIdx}-${setIdx}`] = el;
+                            }}
                             type="text"
                             inputMode="numeric"
+                            enterKeyHint="done"
+                            numericMode="integer"
                             value={s.reps}
-                            onChange={(e) =>
+                            onValueChange={(next, meta) =>
                               updateSetField(
                                 exIdx,
                                 setIdx,
                                 "reps",
-                                e.target.value,
+                                next,
+                                meta.reason === "input",
                               )
                             }
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                              }
+                            }}
                             aria-label={`${unitLabel} da série ${s.setNumber}`}
                             className="input-control set-input num"
                           />
