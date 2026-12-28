@@ -151,6 +151,62 @@ export interface FriendSummary {
   lastWorkoutDate: string | null;
 }
 
+export type ConnectionType = "friend" | "coach_student";
+export type ConnectionStatus = "pending" | "accepted";
+
+export interface UserConnection {
+  id: string;
+  requesterId: string;
+  targetId: string;
+  relationType: ConnectionType;
+  status: ConnectionStatus;
+  createdAt: string;
+  direction: "incoming" | "outgoing";
+  otherUser: {
+    id: string;
+    username: string;
+    displayName: string;
+    avatarColor: string;
+    goal: FitnessGoal;
+    role: UserRole;
+  };
+}
+
+export interface ConnectionsOverview {
+  accepted: UserConnection[];
+  incoming: UserConnection[];
+  outgoing: UserConnection[];
+}
+
+export interface FriendGroup {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  description: string;
+  inviteCode: string;
+  memberIds: string[];
+  members: FriendSummary[];
+  createdAt: string;
+}
+
+export interface MemberProfileDetail {
+  profile: FriendSummary;
+  relationship: {
+    isSelf: boolean;
+    isFriend: boolean;
+    isMyStudent: boolean;
+    isMyCoach: boolean;
+    sharedGroupNames: string[];
+    friendConnectionId?: string | null;
+    studentConnectionId?: string | null;
+  };
+  accessLevel: "full" | "friend";
+  plans: WorkoutPlan[];
+  recentLogs: WorkoutLog[];
+  allLogs?: WorkoutLog[];
+}
+
 export interface ImcResult {
   bmi: number;
   formatted: string;

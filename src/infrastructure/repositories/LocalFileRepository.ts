@@ -7,10 +7,16 @@ import {
   DEFAULT_USER_ROLE,
 } from "@/domain/constants";
 import type {
+  ConnectionsOverview,
+  ConnectionStatus,
+  ConnectionType,
   FitnessGoal,
+  FriendGroup,
   FriendSummary,
+  MemberProfileDetail,
   PlanSource,
   PlanVisibility,
+  UserConnection,
   UserProfile,
   UserRole,
   WorkoutDay,
@@ -21,6 +27,7 @@ import type {
 } from "@/domain/types";
 import {
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   UnauthorizedException,
   ValidationException,
@@ -85,10 +92,50 @@ interface StoredLog {
   createdAt: string;
 }
 
+interface StoredConnection {
+  id: string;
+  requesterId: string;
+  targetId: string;
+  relationType: ConnectionType;
+  status: ConnectionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface StoredGroup {
+  id: string;
+  ownerId: string;
+  name: string;
+  description: string;
+  inviteCode: string;
+  createdAt: string;
+}
+
+interface StoredGroupMember {
+  groupId: string;
+  userId: string;
+  role: "owner" | "member";
+  joinedAt: string;
+}
+
 interface LocalDbSchema {
   users: StoredUser[];
   plans: StoredPlan[];
   logs: StoredLog[];
+  connections?: StoredConnection[];
+  groups?: StoredGroup[];
+  groupMembers?: StoredGroupMember[];
+}
+
+const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function generateInviteCode(): string {
+  const bytes = crypto.randomBytes(6);
+  let code = "";
+  for (let i = 0; i < 6; i++) {
+    code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return code;
 }
 
 const USERNAME_RE = /^[a-z0-9_.-]{2,30}$/;
@@ -182,7 +229,14 @@ export class LocalFileRepository implements IRepUpRepository {
 
   private async createSeedData(): Promise<LocalDbSchema> {
     if (!this.seedDemoUsers) {
-      return { users: [], plans: [], logs: [] };
+      return {
+        users: [],
+        plans: [],
+        logs: [],
+        connections: [],
+        groups: [],
+        groupMembers: [],
+      };
     }
 
     // Usa fuso de São Paulo para que os treinos demo nunca apareçam no dia seguinte em servidor UTC
@@ -559,7 +613,46 @@ export class LocalFileRepository implements IRepUpRepository {
       },
     ];
 
-    return { users, plans, logs };
+    const connections: StoredConnection[] = [
+      {
+        id: "conn-joao-ana-friend",
+        requesterId: joaoId,
+        targetId: anaId,
+        relationType: "friend",
+        status: "accepted",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: "conn-joao-lucas-friend",
+        requesterId: joaoId,
+        targetId: lucasId,
+        relationType: "friend",
+        status: "accepted",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ];
+
+    const demoGroupId = "group-repup-demo-001";
+    const groups: StoredGroup[] = [
+      {
+        id: demoGroupId,
+        ownerId: joaoId,
+        name: "Turma da Academia",
+        description: "Grupo principal para acompanhar treinos da semana.",
+        inviteCode: "REPUP1",
+        createdAt: nowIso,
+      },
+    ];
+
+    const groupMembers: StoredGroupMember[] = [
+      { groupId: demoGroupId, userId: joaoId, role: "owner", joinedAt: nowIso },
+      { groupId: demoGroupId, userId: anaId, role: "member", joinedAt: nowIso },
+      { groupId: demoGroupId, userId: lucasId, role: "member", joinedAt: nowIso },
+    ];
+
+    return { users, plans, logs, connections, groups, groupMembers };
   }
 
   private writeDbAtomic(db: LocalDbSchema): void {
@@ -580,7 +673,11 @@ export class LocalFileRepository implements IRepUpRepository {
       return seed;
     }
     const raw = fs.readFileSync(this.filePath, "utf8");
-    return JSON.parse(raw) as LocalDbSchema;
+    const parsed = JSON.parse(raw) as LocalDbSchema;
+    parsed.connections = parsed.connections || [];
+    parsed.groups = parsed.groups || [];
+    parsed.groupMembers = parsed.groupMembers || [];
+    return parsed;
   }
 
   async register(input: RegisterRequestDto): Promise<UserProfile> {
@@ -763,10 +860,35 @@ export class LocalFileRepository implements IRepUpRepository {
     });
   }
 
-  // Cada amigo tem sua ofensiva avaliada no PRÓPRIO fuso horário (não no do visualizador)
-  async listFriendsWithStreaks(now: Date = new Date()): Promise<FriendSummary[]> {
-    const db = await this.withLock(() => this.readDb());
-    return db.users
+  private getConnectedUserIds(db: LocalDbSchema, userId: string): Set<string> {
+    const connected = new Set<string>();
+    for (const c of db.connections || []) {
+      if (c.status !== "accepted") continue;
+      if (c.requesterId === userId && c.targetId !== userId) {
+        connected.add(c.targetId);
+      } else if (c.targetId === userId && c.requesterId !== userId) {
+        connected.add(c.requesterId);
+      }
+    }
+    const myGroupIds = new Set(
+      (db.groupMembers || [])
+        .filter((m) => m.userId === userId)
+        .map((m) => m.groupId),
+    );
+    for (const m of db.groupMembers || []) {
+      if (myGroupIds.has(m.groupId) && m.userId !== userId) {
+        connected.add(m.userId);
+      }
+    }
+    return connected;
+  }
+
+  private buildSummaries(
+    db: LocalDbSchema,
+    users: StoredUser[],
+    now: Date = new Date(),
+  ): FriendSummary[] {
+    return users
       .map((user) => {
         const userToday = getDateInTimeZone(
           normalizeTimeZone(user.timezone),
@@ -796,6 +918,539 @@ export class LocalFileRepository implements IRepUpRepository {
       );
   }
 
+  // Cada amigo tem sua ofensiva avaliada no PRÓPRIO fuso horário (não no do visualizador)
+  async listFriendsWithStreaks(
+    now: Date = new Date(),
+    viewerId?: string,
+  ): Promise<FriendSummary[]> {
+    const db = await this.withLock(() => this.readDb());
+    let users = db.users;
+    if (viewerId) {
+      const connected = this.getConnectedUserIds(db, viewerId);
+      users = db.users.filter((u) => u.id === viewerId || connected.has(u.id));
+    }
+    return this.buildSummaries(db, users, now);
+  }
+
+  private mapConnection(
+    conn: StoredConnection,
+    viewerId: string,
+    usersMap: Map<string, StoredUser>,
+  ): UserConnection {
+    const isOutgoing = conn.requesterId === viewerId;
+    const otherId = isOutgoing ? conn.targetId : conn.requesterId;
+    const other = usersMap.get(otherId);
+    return {
+      id: conn.id,
+      requesterId: conn.requesterId,
+      targetId: conn.targetId,
+      relationType: conn.relationType,
+      status: conn.status,
+      createdAt: conn.createdAt,
+      direction: isOutgoing ? "outgoing" : "incoming",
+      otherUser: {
+        id: otherId,
+        username: other?.username ?? "usuario",
+        displayName: other?.displayName ?? "Usuário",
+        avatarColor: other?.avatarColor ?? "#64748B",
+        goal: other?.goal ?? "hypertrophy",
+        role: other?.role || DEFAULT_USER_ROLE,
+      },
+    };
+  }
+
+  async listConnections(userId: string): Promise<ConnectionsOverview> {
+    const db = await this.withLock(() => this.readDb());
+    const usersMap = new Map(db.users.map((u) => [u.id, u]));
+    const rows = (db.connections || [])
+      .filter((c) => c.requesterId === userId || c.targetId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    const accepted: UserConnection[] = [];
+    const incoming: UserConnection[] = [];
+    const outgoing: UserConnection[] = [];
+    for (const row of rows) {
+      const mapped = this.mapConnection(row, userId, usersMap);
+      if (row.status === "accepted") accepted.push(mapped);
+      else if (mapped.direction === "incoming") incoming.push(mapped);
+      else outgoing.push(mapped);
+    }
+    return { accepted, incoming, outgoing };
+  }
+
+  async requestConnection(
+    requesterId: string,
+    targetUsername: string,
+    relationType: ConnectionType,
+  ): Promise<UserConnection> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const cleanUsername = targetUsername.trim().toLowerCase().replace(/^@/, "");
+      if (!USERNAME_RE.test(cleanUsername)) {
+        throw new ValidationException("Informe um @usuário válido.");
+      }
+      const requester = db.users.find((u) => u.id === requesterId);
+      if (!requester) {
+        throw new UnauthorizedException("Perfil solicitante não encontrado.");
+      }
+      const target = db.users.find((u) => u.username === cleanUsername);
+      if (!target) {
+        throw new NotFoundException(`Usuário @${cleanUsername} não encontrado.`);
+      }
+      if (target.id === requesterId) {
+        throw new ValidationException("Você não pode adicionar a si mesmo.");
+      }
+      const requesterRole = requester.role || DEFAULT_USER_ROLE;
+      if (
+        relationType === "coach_student" &&
+        requesterRole !== "PERSONAL" &&
+        requesterRole !== "ADMIN"
+      ) {
+        throw new ForbiddenException(
+          "Apenas perfis Personal ou Administrador podem vincular alunos.",
+        );
+      }
+
+      const conns = db.connections || [];
+      db.connections = conns;
+      const usersMap = new Map(db.users.map((u) => [u.id, u]));
+      const existing = conns.filter(
+        (c) =>
+          c.relationType === relationType &&
+          ((c.requesterId === requesterId && c.targetId === target.id) ||
+            (c.requesterId === target.id && c.targetId === requesterId)),
+      );
+      const sameDir = existing.find(
+        (c) => c.requesterId === requesterId && c.targetId === target.id,
+      );
+      const reverseDir = existing.find(
+        (c) => c.requesterId === target.id && c.targetId === requesterId,
+      );
+
+      if (relationType === "friend") {
+        if (existing.some((c) => c.status === "accepted")) {
+          throw new ConflictException("Vocês já são amigos.");
+        }
+        if (sameDir) {
+          throw new ConflictException(
+            "Já existe um convite enviado para este usuário.",
+          );
+        }
+        if (reverseDir && reverseDir.status === "pending") {
+          reverseDir.status = "accepted";
+          reverseDir.updatedAt = new Date().toISOString();
+          this.writeDbAtomic(db);
+          return this.mapConnection(reverseDir, requesterId, usersMap);
+        }
+      } else if (sameDir) {
+        throw new ConflictException(
+          sameDir.status === "accepted"
+            ? "Este usuário já está na sua carteira de alunos."
+            : "Já existe uma solicitação pendente para este aluno.",
+        );
+      }
+
+      const now = new Date().toISOString();
+      const created: StoredConnection = {
+        id: crypto.randomUUID(),
+        requesterId,
+        targetId: target.id,
+        relationType,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      };
+      conns.unshift(created);
+      this.writeDbAtomic(db);
+      return this.mapConnection(created, requesterId, usersMap);
+    });
+  }
+
+  async respondConnection(
+    userId: string,
+    connectionId: string,
+    action: "accept" | "decline",
+  ): Promise<UserConnection | null> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const conns = db.connections || [];
+      const idx = conns.findIndex((c) => c.id === connectionId);
+      if (idx === -1) throw new NotFoundException("Solicitação não encontrada.");
+      const conn = conns[idx];
+      if (conn.requesterId !== userId && conn.targetId !== userId) {
+        throw new NotFoundException("Solicitação não encontrada.");
+      }
+
+      if (action === "accept") {
+        if (conn.targetId !== userId || conn.status !== "pending") {
+          throw new ForbiddenException(
+            "Apenas o destinatário pode aceitar uma solicitação pendente.",
+          );
+        }
+        conn.status = "accepted";
+        conn.updatedAt = new Date().toISOString();
+        this.writeDbAtomic(db);
+        const usersMap = new Map(db.users.map((u) => [u.id, u]));
+        return this.mapConnection(conn, userId, usersMap);
+      }
+
+      conns.splice(idx, 1);
+      this.writeDbAtomic(db);
+      return null;
+    });
+  }
+
+  async removeConnection(userId: string, connectionId: string): Promise<void> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const conns = db.connections || [];
+      const idx = conns.findIndex((c) => c.id === connectionId);
+      if (idx === -1) throw new NotFoundException("Conexão não encontrada.");
+      const conn = conns[idx];
+      if (conn.requesterId !== userId && conn.targetId !== userId) {
+        throw new NotFoundException("Conexão não encontrada.");
+      }
+      conns.splice(idx, 1);
+      this.writeDbAtomic(db);
+    });
+  }
+
+  private hydrateGroup(
+    db: LocalDbSchema,
+    group: StoredGroup,
+    now: Date = new Date(),
+  ): FriendGroup {
+    const usersMap = new Map(db.users.map((u) => [u.id, u]));
+    const memberIds = Array.from(
+      new Set([
+        group.ownerId,
+        ...(db.groupMembers || [])
+          .filter((m) => m.groupId === group.id)
+          .map((m) => m.userId),
+      ]),
+    );
+    const memberUsers = memberIds
+      .map((id) => usersMap.get(id))
+      .filter((u): u is StoredUser => Boolean(u));
+    return {
+      id: group.id,
+      ownerId: group.ownerId,
+      ownerName: usersMap.get(group.ownerId)?.displayName ?? "Usuário",
+      name: group.name,
+      description: group.description || "",
+      inviteCode: group.inviteCode,
+      memberIds,
+      members: this.buildSummaries(db, memberUsers, now),
+      createdAt: group.createdAt,
+    };
+  }
+
+  async listGroupsForUser(
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<FriendGroup[]> {
+    const db = await this.withLock(() => this.readDb());
+    const memberGroupIds = new Set(
+      (db.groupMembers || [])
+        .filter((m) => m.userId === userId)
+        .map((m) => m.groupId),
+    );
+    return (db.groups || [])
+      .filter((g) => g.ownerId === userId || memberGroupIds.has(g.id))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((g) => this.hydrateGroup(db, g, now));
+  }
+
+  async createGroup(
+    ownerId: string,
+    input: {
+      name: string;
+      description?: string;
+      initialMemberIds?: string[];
+    },
+  ): Promise<FriendGroup> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const name = input.name.trim();
+      if (name.length < 2 || name.length > 60) {
+        throw new ValidationException(
+          "O nome do grupo deve ter entre 2 e 60 caracteres.",
+        );
+      }
+      const groups = db.groups || [];
+      const groupMembers = db.groupMembers || [];
+      db.groups = groups;
+      db.groupMembers = groupMembers;
+
+      let inviteCode = generateInviteCode();
+      while (groups.some((g) => g.inviteCode === inviteCode)) {
+        inviteCode = generateInviteCode();
+      }
+
+      const now = new Date().toISOString();
+      const group: StoredGroup = {
+        id: crypto.randomUUID(),
+        ownerId,
+        name,
+        description: (input.description || "").trim(),
+        inviteCode,
+        createdAt: now,
+      };
+      groups.unshift(group);
+
+      const connected = this.getConnectedUserIds(db, ownerId);
+      groupMembers.push({
+        groupId: group.id,
+        userId: ownerId,
+        role: "owner",
+        joinedAt: now,
+      });
+      const initialIds = Array.from(
+        new Set(
+          (input.initialMemberIds || []).filter(
+            (id) => id !== ownerId && connected.has(id),
+          ),
+        ),
+      );
+      for (const uid of initialIds) {
+        groupMembers.push({
+          groupId: group.id,
+          userId: uid,
+          role: "member",
+          joinedAt: now,
+        });
+      }
+
+      this.writeDbAtomic(db);
+      return this.hydrateGroup(db, group);
+    });
+  }
+
+  async joinGroupByCode(
+    userId: string,
+    inviteCode: string,
+  ): Promise<FriendGroup> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const cleanCode = inviteCode.trim().toUpperCase();
+      if (cleanCode.length < 4) {
+        throw new ValidationException("Informe um código de convite válido.");
+      }
+      const group = (db.groups || []).find((g) => g.inviteCode === cleanCode);
+      if (!group) {
+        throw new NotFoundException("Grupo não encontrado para este código.");
+      }
+      db.groupMembers = db.groupMembers || [];
+      const exists = db.groupMembers.some(
+        (m) => m.groupId === group.id && m.userId === userId,
+      );
+      if (!exists) {
+        db.groupMembers.push({
+          groupId: group.id,
+          userId,
+          role: group.ownerId === userId ? "owner" : "member",
+          joinedAt: new Date().toISOString(),
+        });
+        this.writeDbAtomic(db);
+      }
+      return this.hydrateGroup(db, group);
+    });
+  }
+
+  async addGroupMember(
+    actorId: string,
+    groupId: string,
+    targetUserId: string,
+  ): Promise<FriendGroup> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const group = (db.groups || []).find((g) => g.id === groupId);
+      if (!group) throw new NotFoundException("Grupo não encontrado.");
+      if (group.ownerId !== actorId) {
+        throw new ForbiddenException(
+          "Apenas o criador do grupo pode adicionar membros diretamente.",
+        );
+      }
+      const connected = this.getConnectedUserIds(db, actorId);
+      if (targetUserId !== actorId && !connected.has(targetUserId)) {
+        throw new ValidationException(
+          "Adicione esta pessoa como amiga/aluna ou envie o código do grupo.",
+        );
+      }
+      db.groupMembers = db.groupMembers || [];
+      if (
+        !db.groupMembers.some(
+          (m) => m.groupId === groupId && m.userId === targetUserId,
+        )
+      ) {
+        db.groupMembers.push({
+          groupId,
+          userId: targetUserId,
+          role: targetUserId === actorId ? "owner" : "member",
+          joinedAt: new Date().toISOString(),
+        });
+        this.writeDbAtomic(db);
+      }
+      return this.hydrateGroup(db, group);
+    });
+  }
+
+  async removeGroupMember(
+    actorId: string,
+    groupId: string,
+    targetUserId: string,
+  ): Promise<void> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const group = (db.groups || []).find((g) => g.id === groupId);
+      if (!group) throw new NotFoundException("Grupo não encontrado.");
+      if (actorId !== group.ownerId && actorId !== targetUserId) {
+        throw new ForbiddenException(
+          "Você não tem permissão para remover este membro.",
+        );
+      }
+      if (targetUserId === group.ownerId) {
+        throw new ValidationException(
+          "O criador não pode sair do próprio grupo. Exclua o grupo se desejar encerrá-lo.",
+        );
+      }
+      db.groupMembers = (db.groupMembers || []).filter(
+        (m) => !(m.groupId === groupId && m.userId === targetUserId),
+      );
+      this.writeDbAtomic(db);
+    });
+  }
+
+  async deleteGroup(ownerId: string, groupId: string): Promise<void> {
+    return this.withLock(async () => {
+      const db = await this.readDb();
+      const groups = db.groups || [];
+      const idx = groups.findIndex(
+        (g) => g.id === groupId && g.ownerId === ownerId,
+      );
+      if (idx === -1) throw new NotFoundException("Grupo não encontrado.");
+      groups.splice(idx, 1);
+      db.groupMembers = (db.groupMembers || []).filter(
+        (m) => m.groupId !== groupId,
+      );
+      this.writeDbAtomic(db);
+    });
+  }
+
+  async getMemberProfileDetail(
+    viewerId: string,
+    targetUserId: string,
+    now: Date = new Date(),
+  ): Promise<MemberProfileDetail> {
+    const db = await this.withLock(() => this.readDb());
+    const viewer = db.users.find((u) => u.id === viewerId);
+    const target = db.users.find((u) => u.id === targetUserId);
+    if (!viewer || !target) {
+      throw new NotFoundException("Perfil não encontrado ou não conectado.");
+    }
+
+    const isSelf = viewerId === targetUserId;
+    const conns = (db.connections || []).filter((c) => c.status === "accepted");
+    const friendConn = conns.find(
+      (c) =>
+        c.relationType === "friend" &&
+        ((c.requesterId === viewerId && c.targetId === targetUserId) ||
+          (c.requesterId === targetUserId && c.targetId === viewerId)),
+    );
+    const studentConn = conns.find(
+      (c) =>
+        c.relationType === "coach_student" &&
+        c.requesterId === viewerId &&
+        c.targetId === targetUserId,
+    );
+    const coachConn = conns.find(
+      (c) =>
+        c.relationType === "coach_student" &&
+        c.requesterId === targetUserId &&
+        c.targetId === viewerId,
+    );
+
+    const viewerRole = viewer.role || DEFAULT_USER_ROLE;
+    const isFriend = Boolean(friendConn);
+    const isMyStudent =
+      Boolean(studentConn) &&
+      (viewerRole === "PERSONAL" || viewerRole === "ADMIN");
+    const isMyCoach = Boolean(coachConn);
+
+    const members = db.groupMembers || [];
+    const viewerGroupIds = new Set(
+      members.filter((m) => m.userId === viewerId).map((m) => m.groupId),
+    );
+    const sharedGroupIds = new Set(
+      members
+        .filter((m) => m.userId === targetUserId && viewerGroupIds.has(m.groupId))
+        .map((m) => m.groupId),
+    );
+    const sharedGroupNames = isSelf
+      ? []
+      : (db.groups || [])
+          .filter((g) => sharedGroupIds.has(g.id))
+          .map((g) => g.name);
+
+    if (
+      !isSelf &&
+      !isFriend &&
+      !isMyStudent &&
+      !isMyCoach &&
+      sharedGroupNames.length === 0
+    ) {
+      throw new NotFoundException("Perfil não encontrado ou não conectado.");
+    }
+
+    const accessLevel: "full" | "friend" =
+      isSelf || isMyStudent ? "full" : "friend";
+    const usersMap = new Map(db.users.map((u) => [u.id, u]));
+    const [profile] = this.buildSummaries(db, [target], now);
+
+    const plans = db.plans
+      .filter((p) => {
+        if (p.ownerId !== targetUserId) return false;
+        if (accessLevel === "full") return true;
+        return (
+          p.visibility === "friends" ||
+          (p.visibility === "selected" &&
+            p.sharedWithUserIds.includes(viewerId))
+        );
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((p) => hydratePlan(p, usersMap, viewerId));
+
+    const targetLogs = db.logs
+      .filter(
+        (l) =>
+          l.userId === targetUserId &&
+          (accessLevel === "full" || l.sharedToFeed),
+      )
+      .sort(
+        (a, b) =>
+          b.performedDate.localeCompare(a.performedDate) ||
+          b.createdAt.localeCompare(a.createdAt),
+      )
+      .map((l) => hydrateLog(l, usersMap));
+
+    return {
+      profile,
+      relationship: {
+        isSelf,
+        isFriend,
+        isMyStudent,
+        isMyCoach,
+        sharedGroupNames,
+        friendConnectionId: friendConn?.id ?? null,
+        studentConnectionId: studentConn?.id ?? null,
+      },
+      accessLevel,
+      plans,
+      recentLogs: targetLogs.slice(0, 20),
+      ...(accessLevel === "full" ? { allLogs: targetLogs } : {}),
+    };
+  }
+
   async listPlansForUser(userId: string): Promise<{
     myPlans: WorkoutPlan[];
     sharedWithMe: WorkoutPlan[];
@@ -808,11 +1463,12 @@ export class LocalFileRepository implements IRepUpRepository {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((p) => hydratePlan(p, usersMap, userId));
 
+    const connectedIds = this.getConnectedUserIds(db, userId);
     const sharedWithMe = db.plans
       .filter(
         (p) =>
           p.ownerId !== userId &&
-          (p.visibility === "friends" ||
+          ((p.visibility === "friends" && connectedIds.has(p.ownerId)) ||
             (p.visibility === "selected" &&
               p.sharedWithUserIds.includes(userId))),
       )
@@ -937,10 +1593,12 @@ export class LocalFileRepository implements IRepUpRepository {
     return this.withLock(async () => {
       const db = await this.readDb();
       const sourcePlan = db.plans.find((p) => p.id === planId);
+      const connectedIds = this.getConnectedUserIds(db, userId);
       const canAccess =
         sourcePlan &&
         (sourcePlan.ownerId === userId ||
-          sourcePlan.visibility === "friends" ||
+          (sourcePlan.visibility === "friends" &&
+            connectedIds.has(sourcePlan.ownerId)) ||
           (sourcePlan.visibility === "selected" &&
             sourcePlan.sharedWithUserIds.includes(userId)));
 
@@ -1045,11 +1703,20 @@ export class LocalFileRepository implements IRepUpRepository {
       .map((l) => hydrateLog(l, usersMap));
   }
 
-  async listFriendsFeed(limit = 30): Promise<WorkoutLog[]> {
+  async listFriendsFeed(limit = 30, viewerId?: string): Promise<WorkoutLog[]> {
     const db = await this.withLock(() => this.readDb());
     const usersMap = new Map(db.users.map((u) => [u.id, u]));
+    const connectedIds = viewerId
+      ? this.getConnectedUserIds(db, viewerId)
+      : null;
     return db.logs
-      .filter((l) => l.sharedToFeed)
+      .filter(
+        (l) =>
+          l.sharedToFeed &&
+          (!viewerId ||
+            l.userId === viewerId ||
+            Boolean(connectedIds?.has(l.userId))),
+      )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit)
       .map((l) => hydrateLog(l, usersMap));

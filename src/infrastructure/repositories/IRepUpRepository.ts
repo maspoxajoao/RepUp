@@ -1,9 +1,14 @@
 import type {
   CompletedExerciseLog,
+  ConnectionsOverview,
+  ConnectionType,
   FitnessGoal,
+  FriendGroup,
   FriendSummary,
+  MemberProfileDetail,
   PlanSource,
   PlanVisibility,
+  UserConnection,
   UserProfile,
   UserRole,
   WorkoutDay,
@@ -87,7 +92,51 @@ export interface IRepUpRepository {
     targetUserId: string,
     nextRole: UserRole,
   ): Promise<UserProfile>;
-  listFriendsWithStreaks(now?: Date): Promise<FriendSummary[]>;
+  listFriendsWithStreaks(
+    now?: Date,
+    viewerId?: string,
+  ): Promise<FriendSummary[]>;
+
+  listConnections(userId: string): Promise<ConnectionsOverview>;
+  requestConnection(
+    requesterId: string,
+    targetUsername: string,
+    relationType: ConnectionType,
+  ): Promise<UserConnection>;
+  respondConnection(
+    userId: string,
+    connectionId: string,
+    action: "accept" | "decline",
+  ): Promise<UserConnection | null>;
+  removeConnection(userId: string, connectionId: string): Promise<void>;
+
+  listGroupsForUser(userId: string, now?: Date): Promise<FriendGroup[]>;
+  createGroup(
+    ownerId: string,
+    input: {
+      name: string;
+      description?: string;
+      initialMemberIds?: string[];
+    },
+  ): Promise<FriendGroup>;
+  joinGroupByCode(userId: string, inviteCode: string): Promise<FriendGroup>;
+  addGroupMember(
+    actorId: string,
+    groupId: string,
+    targetUserId: string,
+  ): Promise<FriendGroup>;
+  removeGroupMember(
+    actorId: string,
+    groupId: string,
+    targetUserId: string,
+  ): Promise<void>;
+  deleteGroup(ownerId: string, groupId: string): Promise<void>;
+
+  getMemberProfileDetail(
+    viewerId: string,
+    targetUserId: string,
+    now?: Date,
+  ): Promise<MemberProfileDetail>;
 
   listPlansForUser(userId: string): Promise<{
     myPlans: WorkoutPlan[];
@@ -108,7 +157,7 @@ export interface IRepUpRepository {
   ): Promise<WorkoutPlan>;
 
   listUserLogs(userId: string): Promise<WorkoutLog[]>;
-  listFriendsFeed(limit?: number): Promise<WorkoutLog[]>;
+  listFriendsFeed(limit?: number, viewerId?: string): Promise<WorkoutLog[]>;
   createWorkoutLog(
     userId: string,
     input: CreateWorkoutLogRequestDto,

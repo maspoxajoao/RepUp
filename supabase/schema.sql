@@ -248,3 +248,135 @@ drop policy if exists "workout_kudos_delete" on public.workout_kudos;
 create policy "workout_kudos_delete"
   on public.workout_kudos for delete to authenticated
   using (user_id = auth.uid());
+
+-- ============================================================
+-- 6. Conexões (amizades + vínculo Personal <-> Aluno) e Grupos
+-- ============================================================
+create table if not exists public.user_connections (
+  id uuid primary key default gen_random_uuid(),
+  requester_id uuid not null references public.profiles(id) on delete cascade,
+  target_id uuid not null references public.profiles(id) on delete cascade,
+  relation_type text not null check (relation_type in ('friend', 'coach_student')),
+  status text not null default 'pending' check (status in ('pending', 'accepted')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (requester_id <> target_id),
+  unique (requester_id, target_id, relation_type)
+);
+
+create index if not exists idx_user_connections_requester on public.user_connections(requester_id, status);
+create index if not exists idx_user_connections_target on public.user_connections(target_id, status);
+
+create table if not exists public.friend_groups (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references public.profiles(id) on delete cascade,
+  name text not null check (char_length(trim(name)) between 2 and 60),
+  description text not null default '' check (char_length(description) <= 200),
+  invite_code text not null unique,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_friend_groups_owner on public.friend_groups(owner_id);
+
+create table if not exists public.friend_group_members (
+  id uuid primary key default gen_random_uuid(),
+  group_id uuid not null references public.friend_groups(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null default 'member' check (role in ('owner', 'member')),
+  joined_at timestamptz not null default now(),
+  unique (group_id, user_id)
+);
+
+create index if not exists idx_friend_group_members_group on public.friend_group_members(group_id);
+create index if not exists idx_friend_group_members_user on public.friend_group_members(user_id);
+
+create or replace function public.is_group_member(p_group_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.friend_group_members
+    where group_id = p_group_id and user_id = auth.uid()
+  );
+$$;
+
+create or replace function public.is_group_owner(p_group_id uuid)
+returns boolean
+language sql
+security definer
+stable
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.friend_groups
+    where id = p_group_id and owner_id = auth.uid()
+  );
+$$;
+
+alter table public.user_connections enable row level security;
+alter table public.friend_groups enable row level security;
+alter table public.friend_group_members enable row level security;
+
+revoke all on public.user_connections from anon;
+revoke all on public.friend_groups from anon;
+revoke all on public.friend_group_members from anon;
+
+drop policy if exists "user_connections_select" on public.user_connections;
+create policy "user_connections_select"
+  on public.user_connections for select to authenticated
+  using (auth.uid() = requester_id or auth.uid() = target_id);
+
+drop policy if exists "user_connections_insert" on public.user_connections;
+create policy "user_connections_insert"
+  on public.user_connections for insert to authenticated
+  with check (auth.uid() = requester_id);
+
+drop policy if exists "user_connections_update" on public.user_connections;
+create policy "user_connections_update"
+  on public.user_connections for update to authenticated
+  using (auth.uid() = requester_id or auth.uid() = target_id)
+  with check (auth.uid() = requester_id or auth.uid() = target_id);
+
+drop policy if exists "user_connections_delete" on public.user_connections;
+create policy "user_connections_delete"
+  on public.user_connections for delete to authenticated
+  using (auth.uid() = requester_id or auth.uid() = target_id);
+
+drop policy if exists "friend_groups_select" on public.friend_groups;
+create policy "friend_groups_select"
+  on public.friend_groups for select to authenticated
+  using (owner_id = auth.uid() or public.is_group_member(id));
+
+drop policy if exists "friend_groups_insert" on public.friend_groups;
+create policy "friend_groups_insert"
+  on public.friend_groups for insert to authenticated
+  with check (owner_id = auth.uid());
+
+drop policy if exists "friend_groups_update" on public.friend_groups;
+create policy "friend_groups_update"
+  on public.friend_groups for update to authenticated
+  using (owner_id = auth.uid())
+  with check (owner_id = auth.uid());
+
+drop policy if exists "friend_groups_delete" on public.friend_groups;
+create policy "friend_groups_delete"
+  on public.friend_groups for delete to authenticated
+  using (owner_id = auth.uid());
+
+drop policy if exists "friend_group_members_select" on public.friend_group_members;
+create policy "friend_group_members_select"
+  on public.friend_group_members for select to authenticated
+  using (public.is_group_member(group_id) or public.is_group_owner(group_id));
+
+drop policy if exists "friend_group_members_insert" on public.friend_group_members;
+create policy "friend_group_members_insert"
+  on public.friend_group_members for insert to authenticated
+  with check (public.is_group_owner(group_id) or user_id = auth.uid());
+
+drop policy if exists "friend_group_members_delete" on public.friend_group_members;
+create policy "friend_group_members_delete"
+  on public.friend_group_members for delete to authenticated
+  using (public.is_group_owner(group_id) or user_id = auth.uid());
