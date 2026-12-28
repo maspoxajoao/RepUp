@@ -1299,13 +1299,40 @@ export class SupabaseRepository implements IRepUpRepository {
       }
     }
 
-    if (
+    const isConnected =
+      isSelf ||
+      isFriend ||
+      isMyStudent ||
+      isMyCoach ||
+      sharedGroupNames.length > 0;
+
+    // Planilhas do alvo + verificação de compartilhamento direto (plan_shares)
+    const [{ data: targetPlanRows, error: tpErr }, { data: sharedWithViewer, error: swErr }] =
+      await Promise.all([
+        this.admin
+          .from("workout_plans")
+          .select("*")
+          .eq("owner_id", targetUserId)
+          .order("updated_at", { ascending: false }),
+        this.admin
+          .from("plan_shares")
+          .select("plan_id")
+          .eq("shared_with_user_id", viewerId),
+      ]);
+    if (tpErr) throw new Error(tpErr.message);
+    if (swErr) throw new Error(swErr.message);
+
+    const rawPlans = (targetPlanRows || []) as PlanRow[];
+    const sharedSet = new Set(
+      ((sharedWithViewer || []) as { plan_id: string }[]).map(
+        (s) => s.plan_id,
+      ),
+    );
+    const hasDirectShare =
       !isSelf &&
-      !isFriend &&
-      !isMyStudent &&
-      !isMyCoach &&
-      sharedGroupNames.length === 0
-    ) {
+      rawPlans.some((p) => p.visibility === "selected" && sharedSet.has(p.id));
+
+    if (!isConnected && !hasDirectShare) {
       throw new NotFoundException("Perfil não encontrado ou não conectado.");
     }
 
@@ -1313,30 +1340,11 @@ export class SupabaseRepository implements IRepUpRepository {
       isSelf || isMyStudent ? "full" : "friend";
     const [summary] = await this.buildSummariesForProfiles([target], now);
 
-    // Planilhas visíveis
-    const { data: targetPlanRows, error: tpErr } = await this.admin
-      .from("workout_plans")
-      .select("*")
-      .eq("owner_id", targetUserId)
-      .order("updated_at", { ascending: false });
-    if (tpErr) throw new Error(tpErr.message);
-
-    const rawPlans = (targetPlanRows || []) as PlanRow[];
     let visiblePlanRows = rawPlans;
     if (accessLevel === "friend") {
-      const { data: sharedWithViewer, error: swErr } = await this.admin
-        .from("plan_shares")
-        .select("plan_id")
-        .eq("shared_with_user_id", viewerId);
-      if (swErr) throw new Error(swErr.message);
-      const sharedSet = new Set(
-        ((sharedWithViewer || []) as { plan_id: string }[]).map(
-          (s) => s.plan_id,
-        ),
-      );
       visiblePlanRows = rawPlans.filter(
         (p) =>
-          p.visibility === "friends" ||
+          (isConnected && p.visibility === "friends") ||
           (p.visibility === "selected" && sharedSet.has(p.id)),
       );
     }
@@ -1366,17 +1374,19 @@ export class SupabaseRepository implements IRepUpRepository {
       };
     }
 
-    const { data: publicLogRows, error: plErr } = await this.admin
-      .from("workout_logs")
-      .select("*")
-      .eq("user_id", targetUserId)
-      .eq("shared_to_feed", true)
-      .order("performed_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(20);
-    if (plErr) throw new Error(plErr.message);
-
-    const recentLogs = await this.hydrateLogs((publicLogRows || []) as LogRow[]);
+    let recentLogs: WorkoutLog[] = [];
+    if (isConnected) {
+      const { data: publicLogRows, error: plErr } = await this.admin
+        .from("workout_logs")
+        .select("*")
+        .eq("user_id", targetUserId)
+        .eq("shared_to_feed", true)
+        .order("performed_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(20);
+      if (plErr) throw new Error(plErr.message);
+      recentLogs = await this.hydrateLogs((publicLogRows || []) as LogRow[]);
+    }
     return {
       profile: summary,
       relationship: {

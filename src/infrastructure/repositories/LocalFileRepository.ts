@@ -1393,13 +1393,23 @@ export class LocalFileRepository implements IRepUpRepository {
           .filter((g) => sharedGroupIds.has(g.id))
           .map((g) => g.name);
 
-    if (
+    const isConnected =
+      isSelf ||
+      isFriend ||
+      isMyStudent ||
+      isMyCoach ||
+      sharedGroupNames.length > 0;
+
+    const hasDirectShare =
       !isSelf &&
-      !isFriend &&
-      !isMyStudent &&
-      !isMyCoach &&
-      sharedGroupNames.length === 0
-    ) {
+      db.plans.some(
+        (p) =>
+          p.ownerId === targetUserId &&
+          p.visibility === "selected" &&
+          p.sharedWithUserIds.includes(viewerId),
+      );
+
+    if (!isConnected && !hasDirectShare) {
       throw new NotFoundException("Perfil não encontrado ou não conectado.");
     }
 
@@ -1413,7 +1423,7 @@ export class LocalFileRepository implements IRepUpRepository {
         if (p.ownerId !== targetUserId) return false;
         if (accessLevel === "full") return true;
         return (
-          p.visibility === "friends" ||
+          (isConnected && p.visibility === "friends") ||
           (p.visibility === "selected" &&
             p.sharedWithUserIds.includes(viewerId))
         );
@@ -1421,18 +1431,21 @@ export class LocalFileRepository implements IRepUpRepository {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((p) => hydratePlan(p, usersMap, viewerId));
 
-    const targetLogs = db.logs
-      .filter(
-        (l) =>
-          l.userId === targetUserId &&
-          (accessLevel === "full" || l.sharedToFeed),
-      )
-      .sort(
-        (a, b) =>
-          b.performedDate.localeCompare(a.performedDate) ||
-          b.createdAt.localeCompare(a.createdAt),
-      )
-      .map((l) => hydrateLog(l, usersMap));
+    const targetLogs =
+      accessLevel === "full" || isConnected
+        ? db.logs
+            .filter(
+              (l) =>
+                l.userId === targetUserId &&
+                (accessLevel === "full" || l.sharedToFeed),
+            )
+            .sort(
+              (a, b) =>
+                b.performedDate.localeCompare(a.performedDate) ||
+                b.createdAt.localeCompare(a.createdAt),
+            )
+            .map((l) => hydrateLog(l, usersMap))
+        : [];
 
     return {
       profile,
