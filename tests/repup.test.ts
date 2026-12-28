@@ -22,9 +22,14 @@ import {
   NotFoundException,
   RateLimitException,
   UnauthorizedException,
+  ValidationException,
 } from "@/exceptions/RepUpException";
 import { getPwaIconBuffer } from "@/infrastructure/pwa/IconRenderer";
 import { LocalFileRepository } from "@/infrastructure/repositories/LocalFileRepository";
+import {
+  isValidOwnedPhotoPath,
+  validateImageSignature,
+} from "@/infrastructure/storage/PhotoStorage";
 import {
   createSessionToken,
   hashPassword,
@@ -1685,5 +1690,198 @@ describe("OfflineStore — Cache Local e Fila de Sincronização Offline", () =>
       },
     });
     assert.equal(retried, false);
+  });
+});
+
+describe("PhotoStorage — Fotos de Evolução e Privacidade", () => {
+  it("validaAssinaturaDeImagemEBloqueiaPathTraversalOuOutroUsuario", () => {
+    const jpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const webp = Buffer.concat([
+      Buffer.from("RIFF", "ascii"),
+      Buffer.from([0x24, 0x00, 0x00, 0x00]),
+      Buffer.from("WEBP", "ascii"),
+    ]);
+    const fakeSvg = Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>");
+
+    assert.equal(validateImageSignature(jpeg)?.ext, "jpg");
+    assert.equal(validateImageSignature(png)?.ext, "png");
+    assert.equal(validateImageSignature(webp)?.ext, "webp");
+    assert.equal(validateImageSignature(fakeSvg), null);
+
+    const uuid = "11111111-2222-3333-4444-555555555555";
+    assert.equal(isValidOwnedPhotoPath("user_a", `user_a/${uuid}.webp`), true);
+    assert.equal(isValidOwnedPhotoPath("user_a", `user_b/${uuid}.webp`), false);
+    assert.equal(isValidOwnedPhotoPath("user_a", `../user_a/${uuid}.webp`), false);
+  });
+
+  it("respeitaPrivacidadePadraoDaFotoBloqueiaIdorEFazUploadOffline", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repup-photo-"));
+    const dbPath = path.join(tmpDir, "db.json");
+    const repo = new LocalFileRepository({ filePath: dbPath, seedDemoUsers: false });
+
+    try {
+      const alice = await repo.register({
+        email: "alice@photo.test",
+        password: "Password123!",
+        displayName: "Alice Foto",
+        username: "alice_f",
+      });
+      const bob = await repo.register({
+        email: "bob@photo.test",
+        password: "Password123!",
+        displayName: "Bob Foto",
+        username: "bob_f",
+      });
+      const stranger = await repo.register({
+        email: "stranger@photo.test",
+        password: "Password123!",
+        displayName: "Estranho",
+        username: "stranger_f",
+      });
+
+      const req = await repo.requestConnection(alice.id, bob.username, "friend");
+      await repo.respondConnection(bob.id, req.id, "accept");
+
+      const alicePhoto = `${alice.id}/11111111-2222-3333-4444-555555555555.webp`;
+      const bobPhoto = `${bob.id}/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.webp`;
+
+      // IDOR: Alice não pode anexar caminho pertencente ao Bob
+      await assert.rejects(
+        () =>
+          repo.createWorkoutLog(alice.id, {
+            planTitle: "Ficha A",
+            dayName: "Treino 1",
+            performedDate: "2026-12-27",
+            durationMinutes: 45,
+            totalVolumeKg: 1000,
+            completedSets: 3,
+            totalSets: 3,
+            notes: "",
+            mood: "strong",
+            sharedToFeed: true,
+            photoPath: bobPhoto,
+            photoSharedToFeed: true,
+            completedExercises: [],
+          }),
+        ValidationException,
+      );
+
+      // Foto privada por padrão (photoSharedToFeed = false) mesmo com log no feed
+      const privatePhotoLog = await repo.createWorkoutLog(alice.id, {
+        planTitle: "Ficha A",
+        dayName: "Treino Privado Foto",
+        performedDate: "2026-12-27",
+        durationMinutes: 45,
+        totalVolumeKg: 1000,
+        completedSets: 3,
+        totalSets: 3,
+        notes: "",
+        mood: "strong",
+        sharedToFeed: true,
+        photoPath: alicePhoto,
+        photoSharedToFeed: false,
+        completedExercises: [],
+      });
+      assert.ok(privatePhotoLog.photoUrl);
+
+      // Dono acessa; amigo e estranho NÃO acessam
+      assert.ok(await repo.getWorkoutLogPhotoAccess(alice.id, privatePhotoLog.id));
+      assert.equal(await repo.getWorkoutLogPhotoAccess(bob.id, privatePhotoLog.id), null);
+      assert.equal(
+        await repo.getWorkoutLogPhotoAccess(stranger.id, privatePhotoLog.id),
+        null,
+      );
+
+      // No feed do Bob, photoUrl deve vir null
+      const bobFeedPriv = await repo.listFriendsFeed(20, bob.id);
+      assert.equal(bobFeedPriv[0].photoUrl, null);
+
+      // Foto compartilhada no feed (photoSharedToFeed = true)
+      const sharedPhotoLog = await repo.createWorkoutLog(alice.id, {
+        planTitle: "Ficha A",
+        dayName: "Treino Público Foto",
+        performedDate: "2026-12-27",
+        durationMinutes: 45,
+        totalVolumeKg: 1200,
+        completedSets: 3,
+        totalSets: 3,
+        notes: "",
+        mood: "fire",
+        sharedToFeed: true,
+        photoPath: alicePhoto,
+        photoSharedToFeed: true,
+        completedExercises: [],
+      });
+      assert.ok(await repo.getWorkoutLogPhotoAccess(bob.id, sharedPhotoLog.id));
+      assert.equal(
+        await repo.getWorkoutLogPhotoAccess(stranger.id, sharedPhotoLog.id),
+        null,
+      );
+
+      const bobFeedPub = await repo.listFriendsFeed(20, bob.id);
+      assert.equal(bobFeedPub[0].photoUrl, `/api/workouts/photos/${sharedPhotoLog.id}`);
+
+      // OfflineStore: envia upload da foto antes de gravar o treino
+      const storeMap = new Map<string, string>();
+      const store: StorageLike = {
+        getItem: (k) => storeMap.get(k) ?? null,
+        setItem: (k, v) => {
+          storeMap.set(k, v);
+        },
+        removeItem: (k) => {
+          storeMap.delete(k);
+        },
+      };
+      enqueuePendingWorkout(
+        alice,
+        {
+          planId: null,
+          planTitle: "Offline",
+          dayName: "Treino Offline Foto",
+          performedDate: "2026-12-27",
+          today: "2026-12-27",
+          durationMinutes: 40,
+          totalVolumeKg: 800,
+          completedSets: 2,
+          totalSets: 2,
+          notes: "",
+          mood: "strong",
+          sharedToFeed: true,
+          photoSharedToFeed: false,
+          offlinePhotoDataUrl: "data:image/webp;base64,UklGRhIAAABXRUJQ",
+          completedExercises: [],
+        },
+        store,
+      );
+
+      const calls: string[] = [];
+      let sentPhotoPath: string | null = null;
+      const flushed = await flushPendingWorkouts(alice.id, {
+        storage: store,
+        today: "2026-12-27",
+        fetchFn: async (url, init) => {
+          calls.push(String(url));
+          if (String(url) === "/api/workouts/photos") {
+            return new Response(JSON.stringify({ photoPath: alicePhoto }), {
+              status: 201,
+              headers: { "Content-Type": "application/json" },
+            });
+          }
+          const body = JSON.parse(String(init?.body)) as { photoPath?: string | null };
+          sentPhotoPath = body.photoPath || null;
+          return new Response("{}", { status: 201 });
+        },
+      });
+      assert.deepEqual(calls, ["/api/workouts/photos", "/api/workouts/logs"]);
+      assert.equal(sentPhotoPath, alicePhoto);
+      assert.equal(flushed.syncedCount, 1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
