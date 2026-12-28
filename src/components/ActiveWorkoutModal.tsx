@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   Clock,
+  Link2,
   Plus,
   SkipForward,
   Timer,
@@ -12,22 +13,27 @@ import {
   X,
 } from "lucide-react";
 import { MOOD_META } from "@/domain/constants";
+import { resolveExerciseIdentity } from "@/domain/exerciseCatalog";
 import type {
   CompletedExerciseLog,
   ExerciseTrackingType,
   StreakStats,
   WorkoutDay,
+  WorkoutLog,
   WorkoutMood,
   WorkoutPlan,
 } from "@/domain/types";
 import { useBodyScrollLock } from "@/hooks/useMobileUx";
 import { parseBrNumber } from "@/services/ImcService";
+import { getLastExercisePerformanceMap } from "@/services/ProgressService";
 import { formatDatePtBr, getLocalDateString } from "@/services/StreakService";
+import { groupExercisesIntoBlocks } from "@/services/WorkoutBlockService";
 
 interface ActiveWorkoutModalProps {
   userId: string;
   plan: WorkoutPlan;
   day: WorkoutDay;
+  previousLogs?: WorkoutLog[];
   onClose: () => void;
   onCompleted: (newStreak: StreakStats) => Promise<void>;
 }
@@ -42,12 +48,14 @@ interface EditableSet {
 
 interface EditableExercise {
   exerciseId: string;
+  catalogId?: string;
   name: string;
   muscleGroup: string;
   trackingType: ExerciseTrackingType;
   targetLabel: string;
   restSeconds: number;
   notes?: string;
+  supersetGroup?: string;
   sets: EditableSet[];
 }
 
@@ -106,10 +114,16 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   userId,
   plan,
   day,
+  previousLogs = [],
   onClose,
   onCompleted,
 }) => {
   const draftKey = `repup:draft:${userId}:${plan.id}:${day.id}`;
+
+  const lastPerfMap = useMemo(
+    () => getLastExercisePerformanceMap(previousLogs),
+    [previousLogs],
+  );
 
   const startedAtRef = useRef<number>(Date.now());
   const [startedDate] = useState<string>(() => getLocalDateString());
@@ -141,16 +155,28 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     return day.exercises.map((ex) => {
       const trackingType = detectTrackingType(ex.reps);
       const defaultNum = parseDefaultNumber(ex.reps);
+      const identity = resolveExerciseIdentity(
+        ex.name,
+        ex.catalogId,
+        ex.muscleGroup,
+      );
+      const prevPerf = lastPerfMap.get(identity.key);
       const defaultWeight =
-        ex.suggestedWeightKg !== undefined ? String(ex.suggestedWeightKg) : "0";
+        ex.suggestedWeightKg !== undefined
+          ? String(ex.suggestedWeightKg)
+          : prevPerf && prevPerf.maxWeightKg > 0
+            ? String(prevPerf.maxWeightKg)
+            : "0";
       return {
         exerciseId: ex.id,
+        catalogId: ex.catalogId ?? identity.catalogId,
         name: ex.name,
         muscleGroup: ex.muscleGroup,
         trackingType,
         targetLabel: `${ex.sets}x${ex.reps}`,
         restSeconds: ex.restSeconds,
         notes: ex.notes,
+        supersetGroup: ex.supersetGroup,
         sets: Array.from({ length: ex.sets }, (_, i) => ({
           setNumber: i + 1,
           reps: defaultNum,
@@ -273,7 +299,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       ),
     );
 
-    if (willComplete) {
+    if (willComplete && targetEx.restSeconds > 0) {
       setRestDoneBanner(false);
       setRestEndsAt(Date.now() + targetEx.restSeconds * 1000);
       setRestSecondsLeft(targetEx.restSeconds);
@@ -366,6 +392,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     const completedExercises: CompletedExerciseLog[] = exercises
       .map((ex) => ({
         exerciseId: ex.exerciseId,
+        catalogId: ex.catalogId,
         name: ex.name,
         muscleGroup: ex.muscleGroup,
         trackingType: ex.trackingType,
@@ -594,117 +621,219 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       <div className="workout-body">
         <div className="app-container stack-md">
           {!finishStep ? (
-            exercises.map((ex, exIdx) => {
-              const isTimeBased = ex.trackingType !== "reps";
-              const unitLabel =
-                ex.trackingType === "minutes"
-                  ? "TEMPO (MIN)"
-                  : ex.trackingType === "seconds"
-                    ? "TEMPO (SEG)"
-                    : "REPS";
+            groupExercisesIntoBlocks(exercises).map((block) => {
+              const renderExerciseCard = (
+                ex: EditableExercise,
+                exIdx: number,
+                badgeText: string,
+                isSupersetItem: boolean,
+              ) => {
+                const isTimeBased = ex.trackingType !== "reps";
+                const unitLabel =
+                  ex.trackingType === "minutes"
+                    ? "TEMPO (MIN)"
+                    : ex.trackingType === "seconds"
+                      ? "TEMPO (SEG)"
+                      : "REPS";
+                const identity = resolveExerciseIdentity(
+                  ex.name,
+                  ex.catalogId,
+                  ex.muscleGroup,
+                );
+                const prevPerf = !isTimeBased
+                  ? lastPerfMap.get(identity.key)
+                  : undefined;
+                const currentBestDone = ex.sets.reduce((max, s) => {
+                  if (!s.completed) return max;
+                  const w = parseBrNumber(s.weightKg);
+                  return Number.isFinite(w) && w > max ? w : max;
+                }, 0);
+                const hitNewPr = Boolean(
+                  prevPerf &&
+                    prevPerf.prWeightKg > 0 &&
+                    currentBestDone > prevPerf.prWeightKg,
+                );
 
-              return (
-                <article key={ex.exerciseId} className="exercise-block">
-                  <div className="exercise-block-head">
-                    <div className="exercise-title-line">
-                      <span className="num exercise-index">
-                        {String(exIdx + 1).padStart(2, "0")}
-                      </span>
-                      <h3>{ex.name}</h3>
-                    </div>
-                    <p className="muted-text mono exercise-meta">
-                      {ex.muscleGroup} · Meta: {ex.targetLabel} · Descanso:{" "}
-                      {ex.restSeconds}s
-                    </p>
-                    {ex.notes && (
-                      <p className="muted-text exercise-note">{ex.notes}</p>
-                    )}
-                  </div>
-
-                  {/* Tabela densa de séries */}
-                  <div className="set-table">
-                    <div
-                      className={`set-table-head set-grid ${
-                        isTimeBased ? "set-grid--time" : ""
-                      }`}
-                    >
-                      <div>SÉRIE</div>
-                      {!isTimeBased && <div>CARGA (KG)</div>}
-                      <div>{unitLabel}</div>
-                      <div>OK</div>
-                    </div>
-
-                    {ex.sets.map((s, setIdx) => (
-                      <div
-                        key={s.setNumber}
-                        className={`set-row set-grid ${
-                          isTimeBased ? "set-grid--time" : ""
-                        } ${s.completed ? "done" : ""}`}
-                      >
-                        <div className="set-index-cell num">
-                          <span>{String(s.setNumber).padStart(2, "0")}</span>
-                          {s.isExtra && !s.completed && (
-                            <button
-                              type="button"
-                              onClick={() => removeExtraSet(exIdx, setIdx)}
-                              aria-label="Remover série extra"
-                              className="set-remove-btn"
-                            >
-                              <Trash2 size={12} strokeWidth={1.75} />
-                            </button>
-                          )}
+                return (
+                  <article
+                    key={ex.exerciseId}
+                    className={`exercise-block ${
+                      isSupersetItem ? "exercise-block--superset" : ""
+                    }`}
+                  >
+                    <div className="exercise-block-head">
+                      <div className="row-between">
+                        <div className="exercise-title-line">
+                          <span
+                            className={`num ${
+                              isSupersetItem
+                                ? "superset-sub-index"
+                                : "exercise-index"
+                            }`}
+                          >
+                            {badgeText}
+                          </span>
+                          <h3>{ex.name}</h3>
                         </div>
+                        {hitNewPr && (
+                          <span className="pr-live-badge mono">NOVO PR</span>
+                        )}
+                      </div>
+                      <p className="muted-text mono exercise-meta">
+                        {ex.muscleGroup} · Meta: {ex.targetLabel} · Descanso:{" "}
+                        {ex.restSeconds === 0
+                          ? "0s (direto)"
+                          : `${ex.restSeconds}s`}
+                      </p>
+                      {prevPerf && prevPerf.maxWeightKg > 0 && (
+                        <p className="exercise-prev-line mono">
+                          <span>
+                            Anterior:{" "}
+                            <strong>
+                              {prevPerf.maxWeightKg} kg × {prevPerf.reps}
+                            </strong>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            PR: <strong>{prevPerf.prWeightKg} kg</strong>
+                          </span>
+                        </p>
+                      )}
+                      {ex.notes && (
+                        <p className="muted-text exercise-note">{ex.notes}</p>
+                      )}
+                    </div>
 
-                        {!isTimeBased && (
+                    {/* Tabela densa de séries */}
+                    <div className="set-table">
+                      <div
+                        className={`set-table-head set-grid ${
+                          isTimeBased ? "set-grid--time" : ""
+                        }`}
+                      >
+                        <div>SÉRIE</div>
+                        {!isTimeBased && <div>CARGA (KG)</div>}
+                        <div>{unitLabel}</div>
+                        <div>OK</div>
+                      </div>
+
+                      {ex.sets.map((s, setIdx) => (
+                        <div
+                          key={s.setNumber}
+                          className={`set-row set-grid ${
+                            isTimeBased ? "set-grid--time" : ""
+                          } ${s.completed ? "done" : ""}`}
+                        >
+                          <div className="set-index-cell num">
+                            <span>{String(s.setNumber).padStart(2, "0")}</span>
+                            {s.isExtra && !s.completed && (
+                              <button
+                                type="button"
+                                onClick={() => removeExtraSet(exIdx, setIdx)}
+                                aria-label="Remover série extra"
+                                className="set-remove-btn"
+                              >
+                                <Trash2 size={12} strokeWidth={1.75} />
+                              </button>
+                            )}
+                          </div>
+
+                          {!isTimeBased && (
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={s.weightKg}
+                              onChange={(e) =>
+                                updateSetField(
+                                  exIdx,
+                                  setIdx,
+                                  "weightKg",
+                                  e.target.value,
+                                )
+                              }
+                              aria-label={`Carga da série ${s.setNumber}`}
+                              className="input-control set-input num"
+                            />
+                          )}
+
                           <input
                             type="text"
-                            inputMode="decimal"
-                            value={s.weightKg}
+                            inputMode="numeric"
+                            value={s.reps}
                             onChange={(e) =>
                               updateSetField(
                                 exIdx,
                                 setIdx,
-                                "weightKg",
+                                "reps",
                                 e.target.value,
                               )
                             }
-                            aria-label={`Carga da série ${s.setNumber}`}
+                            aria-label={`${unitLabel} da série ${s.setNumber}`}
                             className="input-control set-input num"
                           />
-                        )}
 
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={s.reps}
-                          onChange={(e) =>
-                            updateSetField(exIdx, setIdx, "reps", e.target.value)
-                          }
-                          aria-label={`${unitLabel} da série ${s.setNumber}`}
-                          className="input-control set-input num"
-                        />
+                          <button
+                            type="button"
+                            onClick={() => toggleSet(exIdx, setIdx)}
+                            className={`set-check-btn ${s.completed ? "done" : ""}`}
+                            aria-label={`Marcar série ${s.setNumber}`}
+                          >
+                            <Check size={16} strokeWidth={2.5} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
 
-                        <button
-                          type="button"
-                          onClick={() => toggleSet(exIdx, setIdx)}
-                          className={`set-check-btn ${s.completed ? "done" : ""}`}
-                          aria-label={`Marcar série ${s.setNumber}`}
-                        >
-                          <Check size={16} strokeWidth={2.5} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
+                    <button
+                      type="button"
+                      onClick={() => addExtraSet(exIdx)}
+                      className="add-set-btn"
+                    >
+                      <Plus size={13} strokeWidth={1.75} />
+                      Adicionar série
+                    </button>
+                  </article>
+                );
+              };
 
-                  <button
-                    type="button"
-                    onClick={() => addExtraSet(exIdx)}
-                    className="add-set-btn"
+              if (block.kind === "superset" && block.group) {
+                return (
+                  <section
+                    key={`superset-workout-${block.group}-${block.items[0].index}`}
+                    className="superset-workout-group"
                   >
-                    <Plus size={13} strokeWidth={1.75} />
-                    Adicionar série
-                  </button>
-                </article>
+                    <header className="superset-workout-head">
+                      <span className="superset-badge mono">{block.group}</span>
+                      <div className="tabular-row-main">
+                        <strong className="superset-workout-title">
+                          <Link2 size={13} strokeWidth={1.75} />
+                          {block.label}
+                        </strong>
+                        <span className="muted-text superset-workout-sub">
+                          Alterne 1 série de cada exercício
+                        </span>
+                      </div>
+                    </header>
+                    <div className="superset-workout-items">
+                      {block.items.map((item, pos) =>
+                        renderExerciseCard(
+                          item.exercise,
+                          item.index,
+                          `${block.group}${pos + 1}`,
+                          true,
+                        ),
+                      )}
+                    </div>
+                  </section>
+                );
+              }
+
+              const singleItem = block.items[0];
+              return renderExerciseCard(
+                singleItem.exercise,
+                singleItem.index,
+                String(singleItem.index + 1).padStart(2, "0"),
+                false,
               );
             })
           ) : (

@@ -8,6 +8,7 @@ import {
   Copy,
   Edit3,
   Globe,
+  Link2,
   Lock,
   Play,
   Plus,
@@ -18,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
+import { ExercisePickerInput } from "@/components/ExercisePickerInput";
 import { GOAL_META, ROLE_META } from "@/domain/constants";
 import type {
   FitnessGoal,
@@ -28,6 +30,11 @@ import type {
   WorkoutPlan,
 } from "@/domain/types";
 import { useBodyScrollLock, useEscapeKey } from "@/hooks/useMobileUx";
+import {
+  SUPERSET_GROUPS,
+  groupExercisesIntoBlocks,
+  normalizeSupersetGroup,
+} from "@/services/WorkoutBlockService";
 
 interface PlansTabProps {
   user: UserProfile;
@@ -41,12 +48,14 @@ interface PlansTabProps {
 
 interface DraftExercise {
   id?: string;
+  catalogId?: string;
   name: string;
   muscleGroup: string;
   sets: string;
   reps: string;
   restSeconds: string;
   notes: string;
+  supersetGroup: string;
 }
 
 interface DraftDay {
@@ -69,6 +78,7 @@ function createInitialDays(): DraftDay[] {
           reps: "8-10",
           restSeconds: "90",
           notes: "",
+          supersetGroup: "",
         },
       ],
     },
@@ -176,12 +186,14 @@ export const PlansTab: React.FC<PlansTabProps> = ({
         focus: d.focus,
         exercises: d.exercises.map((ex) => ({
           id: ex.id,
+          catalogId: ex.catalogId,
           name: ex.name,
           muscleGroup: ex.muscleGroup,
           sets: String(ex.sets),
           reps: ex.reps,
           restSeconds: String(ex.restSeconds),
           notes: ex.notes || "",
+          supersetGroup: ex.supersetGroup || "",
         })),
       })),
     );
@@ -335,18 +347,27 @@ export const PlansTab: React.FC<PlansTabProps> = ({
       estimatedMinutes: Math.max(25, day.exercises.length * 10),
       exercises: day.exercises
         .filter((ex) => ex.name.trim().length > 0)
-        .map((ex) => ({
-          id: ex.id,
-          name: ex.name.trim(),
-          muscleGroup: ex.muscleGroup.trim() || "Geral",
-          sets: Math.min(12, Math.max(1, Number(ex.sets) || 3)),
-          reps: ex.reps.trim() || "10",
-          restSeconds: Math.min(
-            600,
-            Math.max(10, Number(ex.restSeconds) || 60),
-          ),
-          notes: ex.notes.trim() || undefined,
-        })),
+        .map((ex) => {
+          const parsedRest =
+            ex.restSeconds.trim() === "" ? 60 : Number(ex.restSeconds);
+          return {
+            id: ex.id,
+            catalogId: ex.catalogId,
+            name: ex.name.trim(),
+            muscleGroup: ex.muscleGroup.trim() || "Geral",
+            sets: Math.min(12, Math.max(1, Number(ex.sets) || 3)),
+            reps: ex.reps.trim() || "10",
+            restSeconds: Math.min(
+              600,
+              Math.max(
+                0,
+                Number.isFinite(parsedRest) ? Math.round(parsedRest) : 60,
+              ),
+            ),
+            notes: ex.notes.trim() || undefined,
+            supersetGroup: normalizeSupersetGroup(ex.supersetGroup),
+          };
+        }),
     }));
 
     if (normalizedDays.some((d) => d.exercises.length === 0)) {
@@ -638,32 +659,97 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                         </div>
 
                         <div className="tabular-list">
-                          {day.exercises.map((ex, idx) => (
-                            <div key={ex.id} className="tabular-row">
-                              <div className="exercise-list-left">
-                                <span className="num rank-index">
-                                  {String(idx + 1).padStart(2, "0")}
-                                </span>
-                                <div className="tabular-row-main">
-                                  <strong className="tabular-row-title">
-                                    {ex.name}
-                                  </strong>
-                                  <span className="muted-text tabular-row-sub">
-                                    {ex.muscleGroup}
-                                    {ex.notes ? ` · ${ex.notes}` : ""}
-                                  </span>
+                          {groupExercisesIntoBlocks(day.exercises).map(
+                            (block) => {
+                              if (block.kind === "superset" && block.group) {
+                                return (
+                                  <div
+                                    key={`superset-${block.group}-${block.items[0].index}`}
+                                    className="superset-group"
+                                  >
+                                    <div className="superset-group-head">
+                                      <span className="superset-badge mono">
+                                        {block.group}
+                                      </span>
+                                      <span className="superset-group-label">
+                                        {block.label} · Alterne os exercícios
+                                      </span>
+                                    </div>
+                                    {block.items.map((item, pos) => (
+                                      <div
+                                        key={item.exercise.id}
+                                        className="tabular-row superset-group-row"
+                                      >
+                                        <div className="exercise-list-left">
+                                          <span className="num superset-sub-index">
+                                            {block.group}
+                                            {pos + 1}
+                                          </span>
+                                          <div className="tabular-row-main">
+                                            <strong className="tabular-row-title">
+                                              {item.exercise.name}
+                                            </strong>
+                                            <span className="muted-text tabular-row-sub">
+                                              {item.exercise.muscleGroup}
+                                              {item.exercise.notes
+                                                ? ` · ${item.exercise.notes}`
+                                                : ""}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="prescription-stack num">
+                                          <strong>
+                                            {item.exercise.sets}x
+                                            {item.exercise.reps}
+                                          </strong>
+                                          <span className="muted-text">
+                                            {item.exercise.restSeconds === 0
+                                              ? "0s (direto)"
+                                              : `${item.exercise.restSeconds}s`}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              }
+
+                              const item = block.items[0];
+                              return (
+                                <div
+                                  key={item.exercise.id}
+                                  className="tabular-row"
+                                >
+                                  <div className="exercise-list-left">
+                                    <span className="num rank-index">
+                                      {String(item.index + 1).padStart(2, "0")}
+                                    </span>
+                                    <div className="tabular-row-main">
+                                      <strong className="tabular-row-title">
+                                        {item.exercise.name}
+                                      </strong>
+                                      <span className="muted-text tabular-row-sub">
+                                        {item.exercise.muscleGroup}
+                                        {item.exercise.notes
+                                          ? ` · ${item.exercise.notes}`
+                                          : ""}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="prescription-stack num">
+                                    <strong>
+                                      {item.exercise.sets}x{item.exercise.reps}
+                                    </strong>
+                                    <span className="muted-text">
+                                      {item.exercise.restSeconds === 0
+                                        ? "0s (direto)"
+                                        : `${item.exercise.restSeconds}s`}
+                                    </span>
+                                  </div>
                                 </div>
-                              </div>
-                              <div className="prescription-stack num">
-                                <strong>
-                                  {ex.sets}x{ex.reps}
-                                </strong>
-                                <span className="muted-text">
-                                  {ex.restSeconds}s
-                                </span>
-                              </div>
-                            </div>
-                          ))}
+                              );
+                            },
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1086,6 +1172,7 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                               reps: "8-10",
                               restSeconds: "90",
                               notes: "",
+                              supersetGroup: "",
                             },
                           ],
                         },
@@ -1152,30 +1239,43 @@ export const PlansTab: React.FC<PlansTabProps> = ({
 
                     <div className="stack-sm">
                       {day.exercises.map((ex, eIdx) => (
-                        <div key={eIdx} className="editor-exercise-card stack-sm">
+                        <div
+                          key={eIdx}
+                          className={`editor-exercise-card stack-sm ${
+                            ex.supersetGroup
+                              ? "editor-exercise-card--superset"
+                              : ""
+                          }`}
+                        >
                           <div className="row-between editor-exercise-row">
-                            <input
-                              type="text"
+                            <ExercisePickerInput
                               value={ex.name}
-                              onChange={(e) => {
-                                const val = e.target.value;
+                              catalogId={ex.catalogId}
+                              onChange={(next) => {
                                 setFormDays((prev) =>
                                   prev.map((d, i) =>
                                     i === dIdx
                                       ? {
                                           ...d,
-                                          exercises: d.exercises.map((item, j) =>
-                                            j === eIdx
-                                              ? { ...item, name: val }
-                                              : item,
+                                          exercises: d.exercises.map(
+                                            (item, j) =>
+                                              j === eIdx
+                                                ? {
+                                                    ...item,
+                                                    name: next.name,
+                                                    catalogId: next.catalogId,
+                                                    muscleGroup:
+                                                      next.muscleGroup ??
+                                                      item.muscleGroup,
+                                                  }
+                                                : item,
                                           ),
                                         }
                                       : d,
                                   ),
                                 );
                               }}
-                              placeholder="Ex.: Supino reto com barra"
-                              className="input-control"
+                              placeholder="Ex.: Levantamento terra, Supino..."
                             />
                             {day.exercises.length > 1 && (
                               <button
@@ -1287,6 +1387,85 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                               />
                             </div>
                           </div>
+
+                          <div className="editor-superset-bar">
+                            <select
+                              aria-label="Agrupamento do exercício"
+                              value={ex.supersetGroup}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setFormDays((prev) =>
+                                  prev.map((d, i) =>
+                                    i === dIdx
+                                      ? {
+                                          ...d,
+                                          exercises: d.exercises.map(
+                                            (item, j) =>
+                                              j === eIdx
+                                                ? { ...item, supersetGroup: val }
+                                                : item,
+                                          ),
+                                        }
+                                      : d,
+                                  ),
+                                );
+                              }}
+                              className="input-control superset-select mono"
+                            >
+                              <option value="">Individual</option>
+                              {SUPERSET_GROUPS.map((g) => (
+                                <option key={g} value={g}>
+                                  Conjugado {g}
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormDays((prev) =>
+                                  prev.map((d, i) => {
+                                    if (i !== dIdx) return d;
+                                    const usedGroups = new Set(
+                                      d.exercises
+                                        .map((item) => item.supersetGroup)
+                                        .filter(Boolean),
+                                    );
+                                    const nextFree =
+                                      SUPERSET_GROUPS.find(
+                                        (g) => !usedGroups.has(g),
+                                      ) ?? "A";
+                                    const targetGroup =
+                                      ex.supersetGroup || nextFree;
+
+                                    const nextExercises = [...d.exercises];
+                                    nextExercises[eIdx] = {
+                                      ...nextExercises[eIdx],
+                                      supersetGroup: targetGroup,
+                                      restSeconds:
+                                        nextExercises[eIdx].restSeconds === "90"
+                                          ? "0"
+                                          : nextExercises[eIdx].restSeconds,
+                                    };
+                                    nextExercises.splice(eIdx + 1, 0, {
+                                      name: "",
+                                      muscleGroup: ex.muscleGroup,
+                                      sets: ex.sets || "4",
+                                      reps: ex.reps || "8-10",
+                                      restSeconds: "90",
+                                      notes: "",
+                                      supersetGroup: targetGroup,
+                                    });
+                                    return { ...d, exercises: nextExercises };
+                                  }),
+                                )
+                              }
+                              className="btn btn--ghost btn--sm"
+                            >
+                              <Link2 size={13} strokeWidth={1.75} />
+                              Conjugar com próximo
+                            </button>
+                          </div>
                         </div>
                       ))}
 
@@ -1307,6 +1486,7 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                                         reps: "8-10",
                                         restSeconds: "90",
                                         notes: "",
+                                        supersetGroup: "",
                                       },
                                     ],
                                   }

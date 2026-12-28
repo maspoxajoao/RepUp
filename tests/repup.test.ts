@@ -8,7 +8,13 @@ import type {
   EquipmentType,
   ExperienceLevel,
   FitnessGoal,
+  WorkoutLog,
 } from "@/domain/types";
+import {
+  findCatalogExercise,
+  resolveExerciseIdentity,
+  searchExerciseCatalog,
+} from "@/domain/exerciseCatalog";
 import {
   ConfigurationException,
   ConflictException,
@@ -33,6 +39,12 @@ import {
 } from "@/services/GeminiPlanService";
 import { calculateImc, parseBrNumber } from "@/services/ImcService";
 import {
+  buildExerciseProgressReport,
+  buildOverallVolumeSeries,
+  calculateEstimated1Rm,
+  getLastExercisePerformanceMap,
+} from "@/services/ProgressService";
+import {
   enforceRateLimit,
   resetRateLimiterForTests,
 } from "@/services/RateLimiter";
@@ -44,6 +56,11 @@ import {
   shiftDateString,
   validatePerformedDate,
 } from "@/services/StreakService";
+import {
+  getSupersetLabel,
+  groupExercisesIntoBlocks,
+  normalizeSupersetGroup,
+} from "@/services/WorkoutBlockService";
 
 // Helper para criação de logs de treino nos testes de ofensiva
 function makeLogs(dates: string[], volumePerLog = 1000) {
@@ -962,5 +979,241 @@ describe("IconRenderer — Ícones PNG do PWA", () => {
     assert.equal(appleIcon.readUInt32BE(20), 180);
 
     assert.equal(getPwaIconBuffer("inexistente.png"), null);
+  });
+});
+
+describe("WorkoutBlockService — Exercícios Combinados (Bi-set / Tri-set)", () => {
+  it("normalizaGrupoERotulaBiSetTriSetEConjugado", () => {
+    assert.equal(normalizeSupersetGroup(" a "), "A");
+    assert.equal(normalizeSupersetGroup("b1"), undefined);
+    assert.equal(normalizeSupersetGroup(""), undefined);
+    assert.equal(normalizeSupersetGroup(null), undefined);
+
+    assert.equal(getSupersetLabel(2), "Bi-set");
+    assert.equal(getSupersetLabel(3), "Tri-set");
+    assert.equal(getSupersetLabel(4), "Conjugado");
+  });
+
+  it("agrupaCombinadosPreservandoIndicesOriginaisEOrfaosComoIndividual", () => {
+    const blocks = groupExercisesIntoBlocks([
+      { id: "e0", name: "Supino reto", supersetGroup: undefined },
+      { id: "e1", name: "Face Pull", supersetGroup: "a" },
+      { id: "e2", name: "Desenvolvimento", supersetGroup: "B" },
+      { id: "e3", name: "Elevação Lateral", supersetGroup: "A" },
+      { id: "e4", name: "Pulldown", supersetGroup: "C" },
+      { id: "e5", name: "Crucifixo", supersetGroup: "C" },
+      { id: "e6", name: "Tríceps Corda", supersetGroup: "C" },
+    ]);
+
+    assert.equal(blocks.length, 4);
+    assert.equal(blocks[0].kind, "single");
+    assert.equal(blocks[0].items[0].index, 0);
+
+    // Grupo A agrupado mesmo com exercício B intercalado, mantendo índices 1 e 3
+    assert.equal(blocks[1].kind, "superset");
+    assert.equal(blocks[1].group, "A");
+    assert.equal(blocks[1].label, "Bi-set");
+    assert.deepEqual(
+      blocks[1].items.map((item) => item.index),
+      [1, 3],
+    );
+
+    // B ficou sozinho -> exibido como exercício individual
+    assert.equal(blocks[2].kind, "single");
+    assert.equal(blocks[2].items[0].index, 2);
+
+    // Grupo C com 3 itens -> Tri-set
+    assert.equal(blocks[3].kind, "superset");
+    assert.equal(blocks[3].group, "C");
+    assert.equal(blocks[3].label, "Tri-set");
+    assert.deepEqual(
+      blocks[3].items.map((item) => item.index),
+      [4, 5, 6],
+    );
+  });
+
+  it("persisteEClonaPlanilhaComSupersetGroupEDescansoZero", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repup-superset-"));
+    const dbPath = path.join(tmpDir, "db.json");
+    const repo = new LocalFileRepository({ filePath: dbPath, seedDemoUsers: false });
+
+    try {
+      const coach = await repo.register({
+        displayName: "Personal",
+        username: "personal",
+        email: "personal@repup.app",
+        password: "Password123",
+      });
+      const athlete = await repo.register({
+        displayName: "Atleta",
+        username: "atleta",
+        email: "atleta@repup.app",
+        password: "Password123",
+      });
+
+      const plan = await repo.createPlan(coach.id, {
+        title: "Ombro Conjugado",
+        description: "Bi-set de deltoides",
+        goal: "hypertrophy",
+        visibility: "friends",
+        source: "manual",
+        days: [
+          {
+            id: "d1",
+            name: "Treino A",
+            focus: "Ombros",
+            estimatedMinutes: 45,
+            exercises: [
+              {
+                id: "e1",
+                name: "Face Pull",
+                muscleGroup: "Ombros",
+                sets: 3,
+                reps: "12",
+                restSeconds: 0,
+                supersetGroup: "A",
+              },
+              {
+                id: "e2",
+                name: "Elevação lateral",
+                muscleGroup: "Ombros",
+                sets: 3,
+                reps: "15",
+                restSeconds: 60,
+                supersetGroup: "A",
+              },
+            ],
+          },
+        ],
+      });
+
+      assert.equal(plan.days[0].exercises[0].supersetGroup, "A");
+      assert.equal(plan.days[0].exercises[0].restSeconds, 0);
+
+      const cloned = await repo.clonePlan(athlete.id, plan.id);
+      assert.equal(cloned.days[0].exercises[0].supersetGroup, "A");
+      assert.equal(cloned.days[0].exercises[0].restSeconds, 0);
+      assert.equal(cloned.days[0].exercises[1].supersetGroup, "A");
+
+      const assigned = await repo.assignPlanToUser(
+        coach.id,
+        plan.id,
+        athlete.id,
+      );
+      assert.equal(assigned.days[0].exercises[0].supersetGroup, "A");
+      assert.equal(assigned.days[0].exercises[0].restSeconds, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ExerciseCatalog & ProgressService — Padronização estilo Hevy e Evolução", () => {
+  it("unificaSinonimosEAcentosNoCatalogoEReservaPersonalizados", () => {
+    const byAlias = findCatalogExercise("terra");
+    assert.ok(byAlias);
+    assert.equal(byAlias.id, "levantamento-terra");
+
+    const id1 = resolveExerciseIdentity("Terra");
+    const id2 = resolveExerciseIdentity("Levantamento Terra", "levantamento-terra");
+    const id3 = resolveExerciseIdentity("deadlift");
+    assert.equal(id1.key, id2.key);
+    assert.equal(id2.key, id3.key);
+    assert.equal(id1.isStandardized, true);
+
+    const custom1 = resolveExerciseIdentity("Agachamento Zercher");
+    const custom2 = resolveExerciseIdentity("agachamento zercher ");
+    assert.equal(custom1.isStandardized, false);
+    assert.equal(custom1.key, custom2.key);
+
+    const shoulderHits = searchExerciseCatalog("lateral", 5, "Ombros");
+    assert.ok(shoulderHits.length >= 1);
+    assert.ok(shoulderHits.every((ex) => ex.muscleGroup === "Ombros"));
+  });
+
+  it("calculaPr1RmDeltaVolumeEMapaDeUltimaCargaUnificandoNomes", () => {
+    assert.equal(calculateEstimated1Rm(100, 1), 100);
+    assert.equal(calculateEstimated1Rm(100, 6), 120);
+    assert.equal(calculateEstimated1Rm(0, 10), 0);
+
+    const baseLog = (
+      id: string,
+      performedDate: string,
+      exName: string,
+      weightKg: number,
+      reps: number,
+      totalVolumeKg: number,
+      catalogId?: string,
+    ): WorkoutLog => ({
+      id,
+      userId: "u1",
+      userName: "Atleta",
+      userUsername: "atleta",
+      userAvatarColor: "#D4FF00",
+      planId: "p1",
+      planTitle: "ABC",
+      dayName: "Costas",
+      performedDate,
+      durationMinutes: 50,
+      totalVolumeKg,
+      completedSets: 2,
+      totalSets: 2,
+      notes: "",
+      mood: "strong",
+      sharedToFeed: true,
+      completedExercises: [
+        {
+          exerciseId: `ex-${id}`,
+          catalogId,
+          name: exName,
+          muscleGroup: "Costas",
+          trackingType: "reps",
+          sets: [
+            { setNumber: 1, weightKg, reps, completed: true },
+            { setNumber: 2, weightKg, reps, completed: true },
+          ],
+        },
+        {
+          exerciseId: `cardio-${id}`,
+          name: "Prancha abdominal",
+          muscleGroup: "Core",
+          trackingType: "seconds",
+          sets: [{ setNumber: 1, weightKg: 20, reps: 60, completed: true }],
+        },
+      ],
+      kudos: [],
+      createdAt: `${performedDate}T18:00:00Z`,
+    });
+
+    const logs: WorkoutLog[] = [
+      baseLog("1", "2026-12-01", "terra", 80, 8, 1280),
+      baseLog("2", "2026-12-08", "Levantamento terra", 100, 6, 1200, "levantamento-terra"),
+      baseLog("3", "2026-12-15", "Deadlift", 90, 8, 1440),
+    ];
+
+    const report = buildExerciseProgressReport(logs);
+    // "terra", "Levantamento terra" e "Deadlift" foram unificados em 1 único exercício; prancha (seconds) ignorada
+    assert.equal(report.length, 1);
+    const terra = report[0];
+    assert.equal(terra.key, "levantamento-terra");
+    assert.equal(terra.sessionsCount, 3);
+    assert.equal(terra.prWeightKg, 100);
+    assert.equal(terra.prDate, "2026-12-08");
+    assert.equal(terra.firstMaxKg, 80);
+    assert.equal(terra.currentMaxKg, 90);
+    assert.equal(terra.deltaKg, 10);
+    assert.equal(terra.deltaPct, 13);
+    assert.equal(terra.best1RmKg, 120);
+
+    const lastMap = getLastExercisePerformanceMap(logs);
+    const lastTerra = lastMap.get("levantamento-terra");
+    assert.ok(lastTerra);
+    assert.equal(lastTerra.maxWeightKg, 90);
+    assert.equal(lastTerra.reps, 8);
+    assert.equal(lastTerra.prWeightKg, 100);
+
+    const volSeries = buildOverallVolumeSeries(logs, 10);
+    assert.equal(volSeries.length, 3);
+    assert.equal(volSeries[2].volumeKg, 1440);
   });
 });
