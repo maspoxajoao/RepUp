@@ -63,7 +63,7 @@ export async function GET(req: Request) {
     const repo = getRepository();
     const [myLogs, friendsFeed] = await Promise.all([
       repo.listUserLogs(user.id),
-      repo.listFriendsFeed(30),
+      repo.listFriendsFeed(30, user.id),
     ]);
 
     const streak = calculateStreakStats(myLogs, today);
