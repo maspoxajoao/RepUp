@@ -28,6 +28,7 @@ interface HomeTabProps {
   onNavigateTab: (
     tab: "home" | "plans" | "generator" | "friends" | "history",
   ) => void;
+  onOpenMemberProfile?: (memberId: string) => void;
 }
 
 export const HomeTab: React.FC<HomeTabProps> = ({
@@ -39,6 +40,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onStartWorkout,
   onQuickCheckIn,
   onNavigateTab,
+  onOpenMemberProfile,
 }) => {
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
   const [quickOpen, setQuickOpen] = useState(false);
@@ -399,9 +401,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
         <div className="tabular-list">
           {topFriends.map((friend, idx) => (
-            <div
+            <button
               key={friend.id}
-              className={`tabular-row ${friend.id === user.id ? "tabular-row--highlight" : ""}`}
+              type="button"
+              onClick={() => onOpenMemberProfile?.(friend.id)}
+              className={`tabular-row tabular-row--clickable ${friend.id === user.id ? "tabular-row--highlight" : ""}`}
             >
               <div className="group-row-left">
                 <span className="num rank-index">
@@ -433,7 +437,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <span className="num rank-streak">
                 {String(friend.currentStreak).padStart(2, "0")}d
               </span>
-            </div>
+              <ChevronRight
+                size={15}
+                strokeWidth={1.75}
+                className="row-chevron"
+              />
+            </button>
           ))}
         </div>
       </section>

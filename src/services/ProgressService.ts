@@ -2,7 +2,10 @@ import { resolveExerciseIdentity } from "@/domain/exerciseCatalog";
 import type { WorkoutLog } from "@/domain/types";
 
 export interface ExerciseProgressPoint {
+  logId: string;
   date: string;
+  createdAt: string;
+  minWeightKg: number;
   maxWeightKg: number;
   bestReps: number;
   estimated1RmKg: number;
@@ -63,7 +66,7 @@ export function buildExerciseProgressReport(
       muscleGroup: string;
       catalogId?: string;
       isStandardized: boolean;
-      byDate: Map<string, ExerciseProgressPoint>;
+      bySession: Map<string, ExerciseProgressPoint>;
     }
   >();
 
@@ -90,14 +93,18 @@ export function buildExerciseProgressReport(
           muscleGroup: identity.muscleGroup,
           catalogId: identity.catalogId,
           isStandardized: identity.isStandardized,
-          byDate: new Map(),
+          bySession: new Map(),
         };
         byExercise.set(identity.key, entry);
       }
 
-      const date = log.performedDate;
-      const existing = entry.byDate.get(date) ?? {
-        date,
+      // Indexa por log.id para manter sessões separadas mesmo quando realizadas no mesmo dia
+      const sessionKey = log.id;
+      const existing = entry.bySession.get(sessionKey) ?? {
+        logId: log.id,
+        date: log.performedDate,
+        createdAt: log.createdAt || `${log.performedDate}T00:00:00Z`,
+        minWeightKg: Infinity,
         maxWeightKg: 0,
         bestReps: 0,
         estimated1RmKg: 0,
@@ -110,6 +117,9 @@ export function buildExerciseProgressReport(
         const reps = Math.max(0, Number(s.reps) || 0);
         const e1rm = calculateEstimated1Rm(weight, reps);
 
+        if (weight < existing.minWeightKg) {
+          existing.minWeightKg = weight;
+        }
         if (
           weight > existing.maxWeightKg ||
           (weight === existing.maxWeightKg && reps > existing.bestReps)
@@ -126,14 +136,20 @@ export function buildExerciseProgressReport(
         existing.sets += 1;
       }
 
-      entry.byDate.set(date, existing);
+      if (!Number.isFinite(existing.minWeightKg)) {
+        existing.minWeightKg = existing.maxWeightKg;
+      }
+
+      entry.bySession.set(sessionKey, existing);
     }
   }
 
   const summaries: ExerciseProgressSummary[] = [];
   for (const [key, entry] of byExercise.entries()) {
-    const points = Array.from(entry.byDate.values()).sort((a, b) =>
-      a.date.localeCompare(b.date),
+    const points = Array.from(entry.bySession.values()).sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        a.createdAt.localeCompare(b.createdAt),
     );
     if (points.length === 0) continue;
 
@@ -198,7 +214,11 @@ export function buildOverallVolumeSeries(
 ): SessionVolumePoint[] {
   return [...logs]
     .filter((l) => l.totalVolumeKg > 0)
-    .sort((a, b) => a.performedDate.localeCompare(b.performedDate))
+    .sort(
+      (a, b) =>
+        a.performedDate.localeCompare(b.performedDate) ||
+        (a.createdAt || "").localeCompare(b.createdAt || ""),
+    )
     .slice(-limit)
     .map((l) => ({
       date: l.performedDate,

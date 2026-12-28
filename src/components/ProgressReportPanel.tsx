@@ -69,6 +69,18 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
   }
 
   const points = activeSummary ? activeSummary.points.slice(-12) : [];
+  const dateTotals = new Map<string, number>();
+  for (const p of points) {
+    dateTotals.set(p.date, (dateTotals.get(p.date) || 0) + 1);
+  }
+  const dateSeen = new Map<string, number>();
+  const pointLabels = points.map((p) => {
+    const total = dateTotals.get(p.date) || 1;
+    const seq = (dateSeen.get(p.date) || 0) + 1;
+    dateSeen.set(p.date, seq);
+    const short = formatShortDate(p.date);
+    return total > 1 ? `${short} #${seq}` : short;
+  });
   const chartW = 340;
   const chartH = 160;
   const padL = 38;
@@ -225,6 +237,13 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
             </button>
           </div>
 
+          {metric === "estimated1RmKg" && (
+            <p className="muted-text">
+              Estimativa de 1 repetição máxima (Epley) calculada a partir da
+              carga e repetições — não é o peso levantado.
+            </p>
+          )}
+
           <div className="progress-chart-box">
             <svg
               viewBox={`0 0 ${chartW} ${chartH}`}
@@ -282,7 +301,7 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
                   idx === Math.floor(points.length / 2);
 
                 return (
-                  <g key={p.date}>
+                  <g key={p.logId}>
                     <circle
                       cx={cx}
                       cy={cy}
@@ -310,7 +329,7 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
                         textAnchor="middle"
                         className="chart-axis-label"
                       >
-                        {formatShortDate(p.date)}
+                        {pointLabels[idx]}
                       </text>
                     )}
                   </g>
@@ -320,20 +339,48 @@ export const ProgressReportPanel: React.FC<ProgressReportPanelProps> = ({
           </div>
 
           <div className="tabular-list">
-            {[...points].reverse().slice(0, 6).map((p) => (
-              <div key={p.date} className="tabular-row">
-                <span className="mono muted-text">
-                  {formatDatePtBr(p.date)}
-                </span>
-                <span className="mono">
-                  <strong>{formatMetricValue(p.maxWeightKg, "maxWeightKg")}</strong>{" "}
-                  <span className="muted-text">× {p.bestReps}</span>
-                </span>
-                <span className="mono muted-text">
-                  Vol: {formatMetricValue(p.volumeKg, "volumeKg")}
-                </span>
-              </div>
-            ))}
+            {[...points]
+              .map((p, idx) => ({ p, label: pointLabels[idx] }))
+              .reverse()
+              .slice(0, 6)
+              .map(({ p, label }) => {
+                const hasRange =
+                  p.minWeightKg > 0 && p.minWeightKg < p.maxWeightKg;
+                return (
+                  <div key={p.logId} className="tabular-row">
+                    <span className="mono muted-text">
+                      {(dateTotals.get(p.date) || 1) > 1
+                        ? label
+                        : formatDatePtBr(p.date)}
+                    </span>
+                    <span className="mono">
+                      {hasRange ? (
+                        <>
+                          <span className="muted-text">
+                            {p.minWeightKg}–{p.maxWeightKg} kg · máx{" "}
+                          </span>
+                          <strong>
+                            {formatMetricValue(p.maxWeightKg, "maxWeightKg")}
+                          </strong>{" "}
+                        </>
+                      ) : (
+                        <>
+                          <strong>
+                            {formatMetricValue(p.maxWeightKg, "maxWeightKg")}
+                          </strong>{" "}
+                        </>
+                      )}
+                      <span className="muted-text">
+                        × {p.bestReps} · {p.sets}{" "}
+                        {p.sets === 1 ? "série" : "séries"}
+                      </span>
+                    </span>
+                    <span className="mono muted-text">
+                      Vol: {formatMetricValue(p.volumeKg, "volumeKg")}
+                    </span>
+                  </div>
+                );
+              })}
           </div>
         </section>
       )}

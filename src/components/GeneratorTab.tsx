@@ -516,7 +516,7 @@ export const GeneratorTab: React.FC<GeneratorTabProps> = ({
                 ) : (
                   <Share2 size={14} strokeWidth={1.75} />
                 )}
-                Salvar e compartilhar
+                Salvar pública
               </button>
               <button
                 type="button"

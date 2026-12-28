@@ -17,6 +17,7 @@ import { FriendsTab } from "@/components/FriendsTab";
 import { GeneratorTab } from "@/components/GeneratorTab";
 import { HistoryTab } from "@/components/HistoryTab";
 import { HomeTab } from "@/components/HomeTab";
+import { MemberProfileModal } from "@/components/MemberProfileModal";
 import { PlansTab } from "@/components/PlansTab";
 import { ProfileModal } from "@/components/ProfileModal";
 import type {
@@ -67,6 +68,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   const [profileOpen, setProfileOpen] = useState(false);
+  const [homeMemberId, setHomeMemberId] = useState<string | null>(null);
   const [activeSession, setActiveSession] = useState<{
     plan: WorkoutPlan;
     day: WorkoutDay;
@@ -491,6 +493,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onStartWorkout={(plan, day) => setActiveSession({ plan, day })}
                 onQuickCheckIn={handleQuickCheckIn}
                 onNavigateTab={setTab}
+                onOpenMemberProfile={(id) => setHomeMemberId(id)}
               />
             )}
             {tab === "plans" && (
@@ -603,6 +606,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           }}
           onRolesUpdated={() => fetchAllData()}
           onLogout={handleLogout}
+        />
+      )}
+
+      {/* Modal perfil de membro aberto pela aba Início */}
+      {homeMemberId && (
+        <MemberProfileModal
+          currentUser={user}
+          memberId={homeMemberId}
+          myPlans={myPlans}
+          onClose={() => setHomeMemberId(null)}
+          onClonePlan={handleClonePlan}
+          onStartWorkout={(plan, day) => setActiveSession({ plan, day })}
+          onToggleKudo={handleToggleKudo}
+          onRefresh={() => fetchAllData()}
+          onNavigateToPlans={() => setTab("plans")}
         />
       )}
     </div>

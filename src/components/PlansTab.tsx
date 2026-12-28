@@ -388,7 +388,8 @@ export const PlansTab: React.FC<PlansTabProps> = ({
           title: formTitle.trim(),
           description: formDesc.trim() || "Planilha montada manualmente.",
           goal: formGoal,
-          ...(isEdit ? {} : { visibility: formVisibility, source: "manual" }),
+          visibility: formVisibility,
+          ...(isEdit ? {} : { source: "manual" }),
           days: normalizedDays,
         }),
       });
@@ -568,7 +569,7 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                       </span>
                     ) : plan.visibility === "friends" ? (
                       <span className="inline-icon-text">
-                        <Globe size={13} strokeWidth={1.6} /> Grupo
+                        <Globe size={13} strokeWidth={1.6} /> Pública
                       </span>
                     ) : (
                       <span className="inline-icon-text">
@@ -1120,22 +1121,23 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                   </select>
                 </div>
 
-                {!editingPlanId && (
-                  <div className="field-group">
-                    <label htmlFor="plan-vis">Visibilidade</label>
-                    <select
-                      id="plan-vis"
-                      value={formVisibility}
-                      onChange={(e) =>
-                        setFormVisibility(e.target.value as PlanVisibility)
-                      }
-                      className="input-control"
-                    >
-                      <option value="friends">Grupo</option>
-                      <option value="private">Somente eu</option>
-                    </select>
-                  </div>
-                )}
+                <div className="field-group">
+                  <label htmlFor="plan-vis">Visibilidade</label>
+                  <select
+                    id="plan-vis"
+                    value={formVisibility}
+                    onChange={(e) =>
+                      setFormVisibility(e.target.value as PlanVisibility)
+                    }
+                    className="input-control"
+                  >
+                    <option value="friends">Pública (visível no perfil)</option>
+                    <option value="private">Privada (somente eu)</option>
+                    {editingPlanId && formVisibility === "selected" && (
+                      <option value="selected">Pessoas específicas</option>
+                    )}
+                  </select>
+                </div>
               </div>
 
               <div className="field-group">

@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Clock,
   Flame,
+  Globe,
   Loader2,
   Lock,
   Play,
@@ -495,7 +496,7 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                     <p>
                       {detail.accessLevel === "full"
                         ? "Este perfil ainda não possui planilhas cadastradas."
-                        : "Nenhuma planilha compartilhada por este perfil."}
+                        : "Nenhuma planilha pública neste perfil."}
                     </p>
                   </div>
                 ) : (
@@ -510,6 +511,12 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                               <strong className="tabular-row-title">
                                 {plan.title}
                               </strong>
+                              {plan.visibility === "friends" && (
+                                <span className="badge badge--emerald">
+                                  <Globe size={10} strokeWidth={1.75} />
+                                  Pública
+                                </span>
+                              )}
                               {plan.visibility === "private" &&
                                 detail.accessLevel === "full" && (
                                   <span className="badge badge--muted">
