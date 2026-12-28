@@ -11,6 +11,10 @@ import {
   Share2,
 } from "lucide-react";
 import {
+  ClearableTextInput,
+  ClearOnFocusInput,
+} from "@/components/SmartInputs";
+import {
   ALTURA_MAXIMA_CM,
   ALTURA_MINIMA_CM,
   EQUIPMENT_LABELS,
@@ -237,12 +241,13 @@ export const GeneratorTab: React.FC<GeneratorTabProps> = ({
               <label htmlFor="gen-height" className="metric-label">
                 Altura (cm)
               </label>
-              <input
+              <ClearOnFocusInput
                 id="gen-height"
                 type="text"
                 inputMode="numeric"
+                numericMode="integer"
                 value={heightCm}
-                onChange={(e) => setHeightCm(e.target.value)}
+                onValueChange={(next) => setHeightCm(next)}
                 placeholder="178"
                 className="num"
               />
@@ -251,12 +256,13 @@ export const GeneratorTab: React.FC<GeneratorTabProps> = ({
               <label htmlFor="gen-weight" className="metric-label">
                 Peso (kg)
               </label>
-              <input
+              <ClearOnFocusInput
                 id="gen-weight"
                 type="text"
                 inputMode="decimal"
+                numericMode="decimal"
                 value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
+                onValueChange={(next) => setWeightKg(next)}
                 placeholder="75"
                 className="num"
               />
@@ -350,12 +356,12 @@ export const GeneratorTab: React.FC<GeneratorTabProps> = ({
             <label htmlFor="gen-notes">Observações (opcional)</label>
             <span className="muted-text mono">{focusNotes.length}/250</span>
           </div>
-          <input
+          <ClearableTextInput
             id="gen-notes"
             type="text"
             maxLength={250}
             value={focusNotes}
-            onChange={(e) => setFocusNotes(e.target.value)}
+            onValueChange={setFocusNotes}
             placeholder="Ex.: Foco em dorsais, treinos de até 45 min"
             className="input-control"
           />

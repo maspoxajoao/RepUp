@@ -145,13 +145,31 @@
   align-items: center;
 
   .input-control {
+    padding-right: 12px;
+  }
+
+  &--clearable .input-control {
+    padding-right: 40px;
+  }
+
+  &--standard .input-control {
     padding-right: 76px;
+  }
+
+  &--standard.picker-input-row--clearable .input-control {
+    padding-right: 108px;
   }
 }
 
-.picker-standard-tag {
+.picker-input-actions {
   position: absolute;
-  right: 8px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.picker-standard-tag {
   pointer-events: none;
   padding: 2px 6px;
   border-radius: $radius-xs;
@@ -162,6 +180,29 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.picker-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: $radius-xs;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast;
+
+  &:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
 }
 
 .picker-dropdown {
@@ -899,7 +940,7 @@ textarea.input-control {
     width: 100%;
     min-width: 0;
     padding: 6px 4px;
-    font-size: 14px;
+    font-size: 16px;
   }
 
   .modal-sheet {
@@ -1138,4 +1179,66 @@ textarea.input-control {
   border-radius: $radius-sm;
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
+}
+
+// ============================================================
+// Inputs inteligentes (limpar com 1 toque + sem zoom iOS)
+// ============================================================
+.clearable-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+
+  .input-control {
+    width: 100%;
+    padding-right: 36px;
+  }
+}
+
+.member-inline-form .clearable-input-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.clearable-input-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: $radius-xs;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color $transition-fast,
+    color $transition-fast;
+
+  &:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+}
+
+.set-row .set-input {
+  font-size: 16px; // Evita auto-zoom no iOS Safari
+}
+
+@media (max-width: 380px) {
+  .picker-input-row--standard.picker-input-row--clearable .input-control {
+    padding-right: 92px;
+  }
+
+  .picker-standard-tag {
+    padding: 2px 4px;
+    font-size: 9px;
+  }
 }

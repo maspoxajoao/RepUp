@@ -4,6 +4,10 @@ import React, { useState } from "react";
 import { Check, ChevronRight, Play, Plus, X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { FrequencyCalendar } from "@/components/FrequencyCalendar";
+import {
+  ClearableTextInput,
+  ClearOnFocusInput,
+} from "@/components/SmartInputs";
 import { GOAL_META } from "@/domain/constants";
 import type {
   FriendSummary,
@@ -231,23 +235,24 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             <div className="home-quick-grid">
               <div className="field-group">
                 <label htmlFor="quick-title">Atividade</label>
-                <input
+                <ClearableTextInput
                   id="quick-title"
                   type="text"
                   value={quickTitle}
-                  onChange={(e) => setQuickTitle(e.target.value)}
+                  onValueChange={setQuickTitle}
                   placeholder="Ex.: Corrida 5 km"
                   className="input-control"
                 />
               </div>
               <div className="field-group">
                 <label htmlFor="quick-minutes">Duração (min)</label>
-                <input
+                <ClearOnFocusInput
                   id="quick-minutes"
                   type="text"
                   inputMode="numeric"
+                  numericMode="integer"
                   value={quickMinutes}
-                  onChange={(e) => setQuickMinutes(e.target.value)}
+                  onValueChange={(next) => setQuickMinutes(next)}
                   placeholder="40"
                   className="input-control num"
                 />
@@ -256,11 +261,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
             <div className="field-group">
               <label htmlFor="quick-notes">Observação</label>
-              <input
+              <ClearableTextInput
                 id="quick-notes"
                 type="text"
                 value={quickNotes}
-                onChange={(e) => setQuickNotes(e.target.value)}
+                onValueChange={setQuickNotes}
                 placeholder="Observação opcional"
                 className="input-control"
               />

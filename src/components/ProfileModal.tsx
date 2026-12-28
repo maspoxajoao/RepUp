@@ -3,6 +3,10 @@
 import React, { useState } from "react";
 import { Check, LogOut, Save, Shield, X } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
+import {
+  ClearableTextInput,
+  ClearOnFocusInput,
+} from "@/components/SmartInputs";
 import { GOAL_META, ROLE_META } from "@/domain/constants";
 import type {
   FitnessGoal,
@@ -200,12 +204,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <form onSubmit={handleSave} className="stack-md">
           <div className="field-group">
             <label htmlFor="profile-name">Nome exibido</label>
-            <input
+            <ClearableTextInput
               id="profile-name"
               type="text"
               required
               value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
+              onValueChange={setDisplayName}
               placeholder="Ex.: Nome completo"
               className="input-control"
             />
@@ -214,24 +218,26 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <div className="grid-2">
             <div className="field-group">
               <label htmlFor="profile-height">Altura (cm)</label>
-              <input
+              <ClearOnFocusInput
                 id="profile-height"
                 type="text"
                 inputMode="numeric"
+                numericMode="integer"
                 value={heightCm}
-                onChange={(e) => setHeightCm(e.target.value)}
+                onValueChange={(next) => setHeightCm(next)}
                 placeholder="178"
                 className="input-control num"
               />
             </div>
             <div className="field-group">
               <label htmlFor="profile-weight">Peso (kg)</label>
-              <input
+              <ClearOnFocusInput
                 id="profile-weight"
                 type="text"
                 inputMode="decimal"
+                numericMode="decimal"
                 value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
+                onValueChange={(next) => setWeightKg(next)}
                 placeholder="75"
                 className="input-control num"
               />

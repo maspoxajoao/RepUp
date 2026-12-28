@@ -2,6 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import {
+  ClearableTextInput,
+  ClearOnFocusInput,
+} from "@/components/SmartInputs";
 import { GOAL_META } from "@/domain/constants";
 import type {
   FitnessGoal,
@@ -283,7 +287,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <>
                 <div className="field-group">
                   <label htmlFor="login-identifier">E-mail ou @usuário</label>
-                  <input
+                  <ClearableTextInput
                     id="login-identifier"
                     type="text"
                     required
@@ -291,7 +295,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     autoCorrect="off"
                     autoComplete="username"
                     value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
+                    onValueChange={setIdentifier}
                     placeholder="Ex.: nome@dominio.com"
                     className="input-control"
                   />
@@ -315,20 +319,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="grid-2">
                   <div className="field-group">
                     <label htmlFor="reg-name">Nome</label>
-                    <input
+                    <ClearableTextInput
                       id="reg-name"
                       type="text"
                       required
                       autoComplete="name"
                       value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
+                      onValueChange={setDisplayName}
                       placeholder="Ex.: Nome completo"
                       className="input-control"
                     />
                   </div>
                   <div className="field-group">
                     <label htmlFor="reg-username">@usuário</label>
-                    <input
+                    <ClearableTextInput
                       id="reg-username"
                       type="text"
                       required
@@ -336,7 +340,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       autoCorrect="off"
                       autoComplete="username"
                       value={username}
-                      onChange={(e) => setUsername(e.target.value)}
+                      onValueChange={setUsername}
                       placeholder="Ex.: usuario"
                       className="input-control"
                     />
@@ -345,14 +349,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                 <div className="field-group">
                   <label htmlFor="reg-email">E-mail</label>
-                  <input
+                  <ClearableTextInput
                     id="reg-email"
                     type="email"
                     required
                     autoCapitalize="none"
                     autoComplete="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onValueChange={setEmail}
                     placeholder="Ex.: nome@dominio.com"
                     className="input-control"
                   />
@@ -375,24 +379,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="grid-2">
                   <div className="field-group">
                     <label htmlFor="reg-height">Altura (cm)</label>
-                    <input
+                    <ClearOnFocusInput
                       id="reg-height"
                       type="text"
                       inputMode="numeric"
+                      numericMode="integer"
                       value={heightCm}
-                      onChange={(e) => setHeightCm(e.target.value)}
+                      onValueChange={(next) => setHeightCm(next)}
                       placeholder="178"
                       className="input-control num"
                     />
                   </div>
                   <div className="field-group">
                     <label htmlFor="reg-weight">Peso (kg)</label>
-                    <input
+                    <ClearOnFocusInput
                       id="reg-weight"
                       type="text"
                       inputMode="decimal"
+                      numericMode="decimal"
                       value={weightKg}
-                      onChange={(e) => setWeightKg(e.target.value)}
+                      onValueChange={(next) => setWeightKg(next)}
                       placeholder="75"
                       className="input-control num"
                     />
