@@ -11,6 +11,7 @@ import type {
   WorkoutLog,
 } from "@/domain/types";
 import { useBodyScrollLock, useEscapeKey } from "@/hooks/useMobileUx";
+import { isOfflineLogId } from "@/services/OfflineStore";
 import { buildExerciseProgressReport } from "@/services/ProgressService";
 import { formatDatePtBr } from "@/services/StreakService";
 
@@ -197,6 +198,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           {formatDatePtBr(log.performedDate)}
                         </span>
                         <span className="muted-text">· {log.planTitle}</span>
+                        {isOfflineLogId(log.id) && (
+                          <span className="badge badge--warning mono">
+                            Pendente sync
+                          </span>
+                        )}
                         {moodLabel && (
                           <span className="badge badge--muted">{moodLabel}</span>
                         )}

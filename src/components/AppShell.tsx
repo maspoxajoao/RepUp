@@ -1,8 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   CalendarDays,
+  Check,
+  CloudUpload,
   Dumbbell,
   Flame,
   Home,
@@ -10,6 +18,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Users,
+  WifiOff,
 } from "lucide-react";
 import { ActiveWorkoutModal } from "@/components/ActiveWorkoutModal";
 import { Avatar } from "@/components/Avatar";
@@ -32,6 +41,20 @@ import type {
   WorkoutPlan,
 } from "@/domain/types";
 import { useLocalToday } from "@/hooks/useMobileUx";
+import {
+  clearOfflineSession,
+  clearOfflineSnapshot,
+  enqueuePendingWorkout,
+  flushPendingWorkouts,
+  isOfflineLogId,
+  loadOfflineSnapshot,
+  loadPendingWorkouts,
+  mergeLogsWithPending,
+  removePendingWorkout,
+  saveOfflineSnapshot,
+  type OfflineWorkoutPayload,
+  type PendingWorkoutSync,
+} from "@/services/OfflineStore";
 import { calculateStreakStats, getLocalDateString } from "@/services/StreakService";
 
 type ActiveTab = "home" | "plans" | "generator" | "friends" | "history";
@@ -47,24 +70,50 @@ export const AppShell: React.FC<AppShellProps> = ({
   capabilities,
   onUserChange,
 }) => {
+  const initialSnapshot = useMemo(() => loadOfflineSnapshot(user.id), [user.id]);
   const [tab, setTab] = useState<ActiveTab>("home");
-  const [loadingData, setLoadingData] = useState(true);
+  const [loadingData, setLoadingData] = useState(!initialSnapshot);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== "undefined" ? !navigator.onLine : false,
+  );
+  const [syncing, setSyncing] = useState(false);
+  const [syncToast, setSyncToast] = useState<string | null>(null);
 
-  const [myPlans, setMyPlans] = useState<WorkoutPlan[]>([]);
-  const [sharedWithMe, setSharedWithMe] = useState<WorkoutPlan[]>([]);
-  const [myLogs, setMyLogs] = useState<WorkoutLog[]>([]);
-  const [friendsFeed, setFriendsFeed] = useState<WorkoutLog[]>([]);
-  const [friends, setFriends] = useState<FriendSummary[]>([]);
-  const [allUsers, setAllUsers] = useState<FriendSummary[]>([]);
-  const [connections, setConnections] = useState<ConnectionsOverview>({
-    accepted: [],
-    incoming: [],
-    outgoing: [],
-  });
-  const [groups, setGroups] = useState<FriendGroup[]>([]);
+  const [myPlans, setMyPlans] = useState<WorkoutPlan[]>(
+    () => initialSnapshot?.myPlans ?? [],
+  );
+  const [sharedWithMe, setSharedWithMe] = useState<WorkoutPlan[]>(
+    () => initialSnapshot?.sharedWithMe ?? [],
+  );
+  const [myLogs, setMyLogs] = useState<WorkoutLog[]>(
+    () => initialSnapshot?.myLogs ?? [],
+  );
+  const [pendingQueue, setPendingQueue] = useState<PendingWorkoutSync[]>(() =>
+    loadPendingWorkouts(user.id),
+  );
+  const [friendsFeed, setFriendsFeed] = useState<WorkoutLog[]>(
+    () => initialSnapshot?.friendsFeed ?? [],
+  );
+  const [friends, setFriends] = useState<FriendSummary[]>(
+    () => initialSnapshot?.friends ?? [],
+  );
+  const [allUsers, setAllUsers] = useState<FriendSummary[]>(
+    () => initialSnapshot?.allUsers ?? [],
+  );
+  const [connections, setConnections] = useState<ConnectionsOverview>(
+    () =>
+      initialSnapshot?.connections ?? {
+        accepted: [],
+        incoming: [],
+        outgoing: [],
+      },
+  );
+  const [groups, setGroups] = useState<FriendGroup[]>(
+    () => initialSnapshot?.groups ?? [],
+  );
   const [streak, setStreak] = useState<StreakStats>(() =>
-    calculateStreakStats([], getLocalDateString()),
+    calculateStreakStats(initialSnapshot?.myLogs ?? [], getLocalDateString()),
   );
 
   const [profileOpen, setProfileOpen] = useState(false);
@@ -76,6 +125,9 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const abortRef = useRef<AbortController | null>(null);
   const kudoInFlightRef = useRef<Set<string>>(new Set());
+  const syncInFlightRef = useRef(false);
+  const hasCachedDataRef = useRef(Boolean(initialSnapshot));
+  const syncToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchAllData = useCallback(
     async (explicitToday?: string) => {
@@ -129,47 +181,136 @@ export const AppShell: React.FC<AppShellProps> = ({
           setLoadError("Não foi possível carregar todos os dados agora.");
         }
 
+        let nextMyPlans = myPlans;
+        let nextSharedWithMe = sharedWithMe;
+        let nextMyLogs = myLogs;
+        let nextFriendsFeed = friendsFeed;
+        let nextFriends = friends;
+        let nextAllUsers = allUsers;
+        let nextConnections = connections;
+        let nextGroups = groups;
+
         if (plansRes.ok) {
           const pData = await plansRes.json();
-          setMyPlans(pData.myPlans || []);
-          setSharedWithMe(pData.sharedWithMe || []);
+          nextMyPlans = pData.myPlans || [];
+          nextSharedWithMe = pData.sharedWithMe || [];
+          setMyPlans(nextMyPlans);
+          setSharedWithMe(nextSharedWithMe);
         }
         if (logsRes.ok) {
           const lData = await logsRes.json();
-          setMyLogs(lData.myLogs || []);
-          setFriendsFeed(lData.friendsFeed || []);
+          nextMyLogs = lData.myLogs || [];
+          nextFriendsFeed = lData.friendsFeed || [];
+          setMyLogs(nextMyLogs);
+          setFriendsFeed(nextFriendsFeed);
           if (lData.streak) setStreak(lData.streak);
         }
         if (profilesRes.ok) {
           const prData = await profilesRes.json();
-          setFriends(prData.profiles || []);
-          setAllUsers(prData.allUsers || []);
+          nextFriends = prData.profiles || [];
+          nextAllUsers = prData.allUsers || [];
+          setFriends(nextFriends);
+          setAllUsers(nextAllUsers);
         }
         if (connectionsRes.ok) {
           const cData = await connectionsRes.json();
-          setConnections({
+          nextConnections = {
             accepted: cData.accepted || [],
             incoming: cData.incoming || [],
             outgoing: cData.outgoing || [],
-          });
+          };
+          setConnections(nextConnections);
         }
         if (groupsRes.ok) {
           const gData = await groupsRes.json();
-          setGroups(gData.groups || []);
+          nextGroups = gData.groups || [];
+          setGroups(nextGroups);
         }
+
+        setIsOffline(false);
+        hasCachedDataRef.current = true;
+        saveOfflineSnapshot(user.id, {
+          myPlans: nextMyPlans,
+          sharedWithMe: nextSharedWithMe,
+          myLogs: nextMyLogs,
+          friendsFeed: nextFriendsFeed,
+          friends: nextFriends,
+          allUsers: nextAllUsers,
+          connections: nextConnections,
+          groups: nextGroups,
+        });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
-        setLoadError(
-          "Sem conexão com o servidor. Verifique sua internet e tente novamente.",
-        );
+        setIsOffline(true);
+        if (!hasCachedDataRef.current) {
+          setLoadError(
+            "Sem conexão com o servidor. Conecte-se à internet para carregar suas planilhas pela primeira vez.",
+          );
+        }
       } finally {
         if (!controller.signal.aborted) {
           setLoadingData(false);
         }
       }
     },
-    [onUserChange],
+    [
+      onUserChange,
+      user.id,
+      myPlans,
+      sharedWithMe,
+      myLogs,
+      friendsFeed,
+      friends,
+      allUsers,
+      connections,
+      groups,
+    ],
   );
+
+  const showSyncToast = useCallback((msg: string) => {
+    setSyncToast(msg);
+    if (syncToastTimerRef.current) clearTimeout(syncToastTimerRef.current);
+    syncToastTimerRef.current = setTimeout(() => setSyncToast(null), 4000);
+  }, []);
+
+  const syncPendingQueue = useCallback(async () => {
+    if (syncInFlightRef.current) return;
+    const currentQueue = loadPendingWorkouts(user.id);
+    if (currentQueue.length === 0) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOffline(true);
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setSyncing(true);
+    try {
+      const result = await flushPendingWorkouts(user.id, {
+        today: getLocalDateString(),
+      });
+      setPendingQueue(result.remaining);
+      if (result.authExpired) {
+        onUserChange(null);
+        return;
+      }
+      if (result.networkFailed) {
+        setIsOffline(true);
+      } else {
+        setIsOffline(false);
+      }
+      if (result.syncedCount > 0) {
+        await fetchAllData(getLocalDateString());
+        showSyncToast(
+          result.syncedCount === 1
+            ? "1 treino offline sincronizado."
+            : `${result.syncedCount} treinos offline sincronizados.`,
+        );
+      }
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncing(false);
+    }
+  }, [user.id, fetchAllData, onUserChange, showSyncToast]);
 
   const todayStr = useLocalToday(
     useCallback(() => {
@@ -177,12 +318,57 @@ export const AppShell: React.FC<AppShellProps> = ({
     }, [fetchAllData]),
   );
 
+  const effectiveLogs = useMemo(
+    () => mergeLogsWithPending(myLogs, pendingQueue),
+    [myLogs, pendingQueue],
+  );
+
+  const effectiveStreak = useMemo(
+    () =>
+      pendingQueue.length > 0
+        ? calculateStreakStats(effectiveLogs, todayStr)
+        : streak,
+    [pendingQueue.length, effectiveLogs, todayStr, streak],
+  );
+
   useEffect(() => {
     fetchAllData(todayStr);
     return () => {
       abortRef.current?.abort();
     };
-  }, [fetchAllData, todayStr]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayStr]);
+
+  // Monitoramento online/offline + retomada do PWA (essencial no iOS Safari)
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOffline(false);
+      syncPendingQueue();
+      fetchAllData(getLocalDateString());
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        syncPendingQueue();
+      }
+    };
+
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      syncPendingQueue();
+    }
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (syncToastTimerRef.current) clearTimeout(syncToastTimerRef.current);
+    };
+  }, [syncPendingQueue, fetchAllData]);
 
   // Sincroniza fuso horário do navegador com o perfil (usado na liga dos amigos)
   useEffect(() => {
@@ -228,36 +414,60 @@ export const AppShell: React.FC<AppShellProps> = ({
     } catch {
       // Garante saída local mesmo sem rede
     } finally {
+      clearOfflineSession();
+      clearOfflineSnapshot(user.id);
       setProfileOpen(false);
       onUserChange(null);
     }
   };
+
+  const handleSaveOfflineWorkout = useCallback(
+    (payload: OfflineWorkoutPayload): StreakStats => {
+      enqueuePendingWorkout(user, payload);
+      const nextQueue = loadPendingWorkouts(user.id);
+      setPendingQueue(nextQueue);
+      setIsOffline(true);
+      const merged = mergeLogsWithPending(myLogs, nextQueue);
+      const nextStreak = calculateStreakStats(merged, getLocalDateString());
+      setStreak(nextStreak);
+      return nextStreak;
+    },
+    [user, myLogs],
+  );
 
   const handleQuickCheckIn = async (
     title: string,
     durationMinutes: number,
     notes: string,
   ): Promise<{ ok: boolean; error?: string }> => {
+    const today = getLocalDateString();
+    const payload: OfflineWorkoutPayload = {
+      planId: null,
+      planTitle: "Treino Avulso",
+      dayName: title,
+      performedDate: today,
+      today,
+      durationMinutes,
+      totalVolumeKg: 0,
+      completedSets: 1,
+      totalSets: 1,
+      notes,
+      mood: "fire",
+      sharedToFeed: true,
+      completedExercises: [],
+    };
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      handleSaveOfflineWorkout(payload);
+      showSyncToast("Salvo offline. Sincroniza ao voltar a conexão.");
+      return { ok: true };
+    }
+
     try {
-      const today = getLocalDateString();
       const res = await fetch("/api/workouts/logs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          planId: null,
-          planTitle: "Treino Avulso",
-          dayName: title,
-          performedDate: today,
-          today,
-          durationMinutes,
-          totalVolumeKg: 0,
-          completedSets: 1,
-          totalSets: 1,
-          notes,
-          mood: "fire",
-          sharedToFeed: true,
-          completedExercises: [],
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -269,13 +479,21 @@ export const AppShell: React.FC<AppShellProps> = ({
       await fetchAllData(today);
       return { ok: true };
     } catch {
-      return { ok: false, error: "Erro de conexão ao registrar treino." };
+      handleSaveOfflineWorkout(payload);
+      showSyncToast("Sem internet: salvo offline para sincronizar depois.");
+      return { ok: true };
     }
   };
 
   const handleDeleteLog = async (
     logId: string,
   ): Promise<{ ok: boolean; error?: string }> => {
+    if (isOfflineLogId(logId)) {
+      const remaining = removePendingWorkout(user.id, logId);
+      setPendingQueue(remaining);
+      return { ok: true };
+    }
+
     try {
       const res = await fetch(`/api/workouts/logs/${logId}`, {
         method: "DELETE",
@@ -402,13 +620,14 @@ export const AppShell: React.FC<AppShellProps> = ({
     { id: "history", label: "Histórico", icon: CalendarDays },
   ];
 
-  const streakPillClass = streak.trainedToday
+  const streakPillClass = effectiveStreak.trainedToday
     ? "streak-pill streak-pill--done"
-    : streak.streakAtRisk
+    : effectiveStreak.streakAtRisk
       ? "streak-pill streak-pill--risk"
       : "streak-pill";
 
-  const formattedStreak = `${String(streak.currentStreak).padStart(2, "0")}d`;
+  const formattedStreak = `${String(effectiveStreak.currentStreak).padStart(2, "0")}d`;
+  const failedPending = pendingQueue.filter((item) => Boolean(item.lastError));
 
   return (
     <div className="app-shell">
@@ -462,6 +681,73 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Conteúdo principal */}
       <main className="app-container app-main">
+        {syncToast && (
+          <div className="success-box offline-banner--sync" role="status">
+            <span className="inline-icon-text">
+              <Check size={14} strokeWidth={2.25} />
+              {syncToast}
+            </span>
+          </div>
+        )}
+
+        {(isOffline || pendingQueue.length > 0) && (
+          <div
+            className="offline-banner offline-banner--warning"
+            role="status"
+          >
+            <div className="offline-banner-main">
+              {isOffline ? (
+                <WifiOff size={15} strokeWidth={1.75} className="shrink-0" />
+              ) : (
+                <CloudUpload size={15} strokeWidth={1.75} className="shrink-0" />
+              )}
+              <span>
+                {isOffline
+                  ? pendingQueue.length > 0
+                    ? `Modo offline · ${pendingQueue.length} ${pendingQueue.length === 1 ? "treino aguardando conexão" : "treinos aguardando conexão"}`
+                    : "Modo offline · Planilhas e treino disponíveis"
+                  : `${pendingQueue.length} ${pendingQueue.length === 1 ? "treino pendente de sincronização" : "treinos pendentes de sincronização"}`}
+              </span>
+            </div>
+            {!isOffline && pendingQueue.length > 0 && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={syncPendingQueue}
+                className="btn btn--primary btn--sm shrink-0"
+              >
+                <RefreshCw
+                  size={12}
+                  strokeWidth={2}
+                  className={syncing ? "spin" : ""}
+                />
+                {syncing ? "Sincronizando..." : "Sincronizar"}
+              </button>
+            )}
+          </div>
+        )}
+
+        {failedPending.length > 0 && (
+          <div className="error-box stack-sm" role="alert">
+            <span>
+              {failedPending[0].lastError} ({failedPending[0].optimisticLog.dayName})
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                const remaining = removePendingWorkout(
+                  user.id,
+                  failedPending[0].localId,
+                );
+                setPendingQueue(remaining);
+              }}
+              className="btn btn--secondary btn--sm"
+            >
+              Descartar registro pendente
+            </button>
+          </div>
+        )}
+
         {loadError && (
           <div className="error-box row-between app-error-banner" role="alert">
             <span>{loadError}</span>
@@ -487,7 +773,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <HomeTab
                 user={user}
                 todayStr={todayStr}
-                streak={streak}
+                streak={effectiveStreak}
                 myPlans={myPlans}
                 friends={friends}
                 onStartWorkout={(plan, day) => setActiveSession({ plan, day })}
@@ -541,8 +827,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             {tab === "history" && (
               <HistoryTab
                 todayStr={todayStr}
-                myLogs={myLogs}
-                streak={streak}
+                myLogs={effectiveLogs}
+                streak={effectiveStreak}
                 onDeleteLog={handleDeleteLog}
               />
             )}
@@ -583,11 +869,14 @@ export const AppShell: React.FC<AppShellProps> = ({
           userId={user.id}
           plan={activeSession.plan}
           day={activeSession.day}
-          previousLogs={myLogs}
+          previousLogs={effectiveLogs}
           onClose={() => setActiveSession(null)}
+          onSaveOffline={handleSaveOfflineWorkout}
           onCompleted={async (newStreak) => {
             setStreak(newStreak);
-            await fetchAllData();
+            if (typeof navigator === "undefined" || navigator.onLine) {
+              await fetchAllData();
+            }
           }}
         />
       )}

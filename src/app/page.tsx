@@ -5,6 +5,11 @@ import { Flame, Loader2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AuthScreen } from "@/components/AuthScreen";
 import type { SystemCapabilities, UserProfile } from "@/domain/types";
+import {
+  clearOfflineSession,
+  loadOfflineSession,
+  saveOfflineSession,
+} from "@/services/OfflineStore";
 
 const DEFAULT_CAPABILITIES: SystemCapabilities = {
   storageMode: "local",
@@ -25,10 +30,26 @@ export default function HomePage() {
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
+      const nextCaps: SystemCapabilities =
+        data.capabilities || DEFAULT_CAPABILITIES;
       if (data.capabilities) setCapabilities(data.capabilities);
-      setUser(data.user || null);
+      if (data.user) {
+        saveOfflineSession(data.user, nextCaps);
+        setUser(data.user);
+      } else {
+        clearOfflineSession();
+        setUser(null);
+      }
     } catch {
-      setBootError("Sem conexão com o servidor. Verifique sua internet e tente novamente.");
+      const cached = loadOfflineSession();
+      if (cached) {
+        setCapabilities(cached.capabilities);
+        setUser(cached.user);
+      } else {
+        setBootError(
+          "Sem conexão com o servidor. Faça login com internet pela primeira vez para ativar o modo offline.",
+        );
+      }
     } finally {
       setChecking(false);
     }
@@ -78,7 +99,9 @@ export default function HomePage() {
       <AuthScreen
         capabilities={capabilities}
         onAuthenticated={(loggedUser, nextCaps) => {
+          const resolvedCaps = nextCaps || capabilities;
           if (nextCaps) setCapabilities(nextCaps);
+          saveOfflineSession(loggedUser, resolvedCaps);
           setUser(loggedUser);
         }}
       />
@@ -91,7 +114,14 @@ export default function HomePage() {
       key={user.id}
       user={user}
       capabilities={capabilities}
-      onUserChange={(next) => setUser(next)}
+      onUserChange={(next) => {
+        if (next) {
+          saveOfflineSession(next, capabilities);
+        } else {
+          clearOfflineSession();
+        }
+        setUser(next);
+      }}
     />
   );
 }

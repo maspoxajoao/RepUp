@@ -25,6 +25,7 @@ import type {
 } from "@/domain/types";
 import { useBodyScrollLock } from "@/hooks/useMobileUx";
 import { parseBrNumber } from "@/services/ImcService";
+import type { OfflineWorkoutPayload } from "@/services/OfflineStore";
 import { getLastExercisePerformanceMap } from "@/services/ProgressService";
 import { formatDatePtBr, getLocalDateString } from "@/services/StreakService";
 import { groupExercisesIntoBlocks } from "@/services/WorkoutBlockService";
@@ -35,6 +36,7 @@ interface ActiveWorkoutModalProps {
   day: WorkoutDay;
   previousLogs?: WorkoutLog[];
   onClose: () => void;
+  onSaveOffline?: (payload: OfflineWorkoutPayload) => StreakStats;
   onCompleted: (newStreak: StreakStats) => Promise<void>;
 }
 
@@ -116,6 +118,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   day,
   previousLogs = [],
   onClose,
+  onSaveOffline,
   onCompleted,
 }) => {
   const draftKey = `repup:draft:${userId}:${plan.id}:${day.id}`;
@@ -198,6 +201,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   const [saveError, setSaveError] = useState("");
   const [celebrationStreak, setCelebrationStreak] =
     useState<StreakStats | null>(null);
+  const [savedOffline, setSavedOffline] = useState(false);
 
   useBodyScrollLock(true);
 
@@ -415,26 +419,38 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         ? startedDate
         : nowTodayStr;
 
+    const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
+    const payload: OfflineWorkoutPayload = {
+      planId: plan.id,
+      planTitle: plan.title,
+      dayName: day.name,
+      performedDate,
+      today: nowTodayStr,
+      durationMinutes,
+      totalVolumeKg,
+      completedSets,
+      totalSets,
+      notes: notes.trim(),
+      mood,
+      sharedToFeed,
+      completedExercises,
+    };
+
+    if (typeof navigator !== "undefined" && !navigator.onLine && onSaveOffline) {
+      const offlineStreak = onSaveOffline(payload);
+      localStorage.removeItem(draftKey);
+      setSavedOffline(true);
+      setCelebrationStreak(offlineStreak);
+      setSaving(false);
+      await onCompleted(offlineStreak);
+      return;
+    }
+
     try {
-      const durationMinutes = Math.max(1, Math.round(elapsedSeconds / 60));
       const res = await fetch("/api/workouts/logs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          planId: plan.id,
-          planTitle: plan.title,
-          dayName: day.name,
-          performedDate,
-          today: nowTodayStr,
-          durationMinutes,
-          totalVolumeKg,
-          completedSets,
-          totalSets,
-          notes: notes.trim(),
-          mood,
-          sharedToFeed,
-          completedExercises,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -446,12 +462,21 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
 
       localStorage.removeItem(draftKey);
       if (data.streak) {
+        setSavedOffline(false);
         setCelebrationStreak(data.streak);
         await onCompleted(data.streak);
       } else {
         onClose();
       }
     } catch {
+      if (onSaveOffline) {
+        const offlineStreak = onSaveOffline(payload);
+        localStorage.removeItem(draftKey);
+        setSavedOffline(true);
+        setCelebrationStreak(offlineStreak);
+        await onCompleted(offlineStreak);
+        return;
+      }
       setSaveError(
         "Erro de conexão ao salvar. Seu progresso local foi preservado.",
       );
@@ -467,8 +492,15 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         <div className="celebration-card stack-md">
           <div className="celebration-header">
             <span className="section-kicker">
-              <span className="status-dot status-dot--success" aria-hidden="true" />
-              Sessão registrada
+              <span
+                className={`status-dot ${
+                  savedOffline ? "status-dot--warning" : "status-dot--success"
+                }`}
+                aria-hidden="true"
+              />
+              {savedOffline
+                ? "Salvo offline · aguardando conexão"
+                : "Sessão registrada"}
             </span>
           </div>
 
