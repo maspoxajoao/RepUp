@@ -20,6 +20,10 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/Avatar";
 import { ExercisePickerInput } from "@/components/ExercisePickerInput";
+import {
+  ClearableTextInput,
+  ClearOnFocusInput,
+} from "@/components/SmartInputs";
 import { GOAL_META, ROLE_META } from "@/domain/constants";
 import type {
   FitnessGoal,
@@ -1100,12 +1104,12 @@ export const PlansTab: React.FC<PlansTabProps> = ({
             <form onSubmit={handleSaveManualPlan} className="stack-md">
               <div className="field-group">
                 <label htmlFor="plan-title">Nome da planilha</label>
-                <input
+                <ClearableTextInput
                   id="plan-title"
                   type="text"
                   required
                   value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
+                  onValueChange={setFormTitle}
                   placeholder="Ex.: Treino ABC — Hipertrofia"
                   className="input-control"
                 />
@@ -1149,11 +1153,11 @@ export const PlansTab: React.FC<PlansTabProps> = ({
 
               <div className="field-group">
                 <label htmlFor="plan-desc">Descrição (opcional)</label>
-                <input
+                <ClearableTextInput
                   id="plan-desc"
                   type="text"
                   value={formDesc}
-                  onChange={(e) => setFormDesc(e.target.value)}
+                  onValueChange={setFormDesc}
                   placeholder="Observações gerais da divisão"
                   className="input-control"
                 />
@@ -1216,11 +1220,10 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                     </div>
 
                     <div className="grid-2">
-                      <input
+                      <ClearableTextInput
                         type="text"
                         value={day.name}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                        onValueChange={(val) => {
                           setFormDays((prev) =>
                             prev.map((d, i) =>
                               i === dIdx ? { ...d, name: val } : d,
@@ -1230,11 +1233,10 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                         placeholder={`Ex.: Treino ${LETTERS[dIdx] || dIdx + 1} — Peito e Tríceps`}
                         className="input-control"
                       />
-                      <input
+                      <ClearableTextInput
                         type="text"
                         value={day.focus}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                        onValueChange={(val) => {
                           setFormDays((prev) =>
                             prev.map((d, i) =>
                               i === dIdx ? { ...d, focus: val } : d,
@@ -1314,12 +1316,12 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                           <div className="editor-metrics-grid">
                             <div className="field-group">
                               <label>Séries</label>
-                              <input
+                              <ClearOnFocusInput
                                 type="text"
                                 inputMode="numeric"
+                                numericMode="integer"
                                 value={ex.sets}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                onValueChange={(val) => {
                                   setFormDays((prev) =>
                                     prev.map((d, i) =>
                                       i === dIdx
@@ -1342,11 +1344,11 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                             </div>
                             <div className="field-group">
                               <label>Reps / Tempo</label>
-                              <input
+                              <ClearOnFocusInput
                                 type="text"
+                                numericMode="free"
                                 value={ex.reps}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                onValueChange={(val) => {
                                   setFormDays((prev) =>
                                     prev.map((d, i) =>
                                       i === dIdx
@@ -1369,12 +1371,12 @@ export const PlansTab: React.FC<PlansTabProps> = ({
                             </div>
                             <div className="field-group">
                               <label>Descanso (s)</label>
-                              <input
+                              <ClearOnFocusInput
                                 type="text"
                                 inputMode="numeric"
+                                numericMode="integer"
                                 value={ex.restSeconds}
-                                onChange={(e) => {
-                                  const val = e.target.value;
+                                onValueChange={(val) => {
                                   setFormDays((prev) =>
                                     prev.map((d, i) =>
                                       i === dIdx
