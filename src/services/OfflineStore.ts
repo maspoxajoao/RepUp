@@ -9,6 +9,7 @@ import type {
   WorkoutMood,
   WorkoutPlan,
 } from "@/domain/types";
+import { dataUrlToBlob } from "@/services/ImageCompressor";
 import { getLocalDateString } from "@/services/StreakService";
 
 export interface StorageLike {
@@ -48,6 +49,9 @@ export interface OfflineWorkoutPayload {
   notes: string;
   mood: WorkoutMood;
   sharedToFeed: boolean;
+  photoPath?: string | null;
+  photoSharedToFeed?: boolean;
+  offlinePhotoDataUrl?: string | null;
   completedExercises: CompletedExerciseLog[];
 }
 
@@ -245,6 +249,8 @@ export function enqueuePendingWorkout(
     notes: payload.notes,
     mood: payload.mood,
     sharedToFeed: payload.sharedToFeed,
+    photoUrl: payload.offlinePhotoDataUrl || null,
+    photoSharedToFeed: Boolean(payload.photoSharedToFeed),
     completedExercises: payload.completedExercises,
     kudos: [],
     createdAt,
@@ -340,11 +346,51 @@ export async function flushPendingWorkouts(
     if (item.lastError) continue;
 
     try {
+      let resolvedPhotoPath = item.payload.photoPath || null;
+
+      // Se a foto foi capturada offline, faz upload antes de gravar o treino
+      if (!resolvedPhotoPath && item.payload.offlinePhotoDataUrl) {
+        const blob = dataUrlToBlob(item.payload.offlinePhotoDataUrl);
+        const formData = new FormData();
+        const ext = blob.type.includes("jpeg") ? "jpg" : "webp";
+        formData.append("file", blob, `evolucao.${ext}`);
+
+        const uploadRes = await doFetch("/api/workouts/photos", {
+          method: "POST",
+          body: formData,
+        });
+        if (uploadRes.status === 401) {
+          authExpired = true;
+          break;
+        }
+        if (uploadRes.ok) {
+          const uploadData = (await uploadRes.json().catch(() => ({}))) as {
+            photoPath?: string;
+          };
+          resolvedPhotoPath = uploadData.photoPath || null;
+        } else if (uploadRes.status >= 500) {
+          networkFailed = true;
+          break;
+        } else {
+          queue = updatePendingWorkoutError(
+            userId,
+            item.localId,
+            "Não foi possível enviar a foto offline deste registro.",
+            store,
+          );
+          continue;
+        }
+      }
+
+      const { offlinePhotoDataUrl: _omit, ...logPayload } = item.payload;
+      void _omit;
+
       const res = await doFetch("/api/workouts/logs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...item.payload,
+          ...logPayload,
+          photoPath: resolvedPhotoPath,
           today,
         }),
       });

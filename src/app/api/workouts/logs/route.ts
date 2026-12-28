@@ -51,6 +51,8 @@ const createLogSchema = z.object({
   notes: z.string().trim().max(500).default(""),
   mood: z.enum(["fire", "strong", "tired", "proud"]).default("strong"),
   sharedToFeed: z.boolean().default(true),
+  photoPath: z.string().trim().max(260).nullable().optional(),
+  photoSharedToFeed: z.boolean().default(false),
   completedExercises: z.array(exerciseLogSchema).max(50).default([]),
 });
 
