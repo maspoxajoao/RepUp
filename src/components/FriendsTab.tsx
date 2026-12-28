@@ -560,6 +560,14 @@ export const FriendsTab: React.FC<FriendsTabProps> = ({
               )}
             </div>
             {log.notes && <p className="muted-text feed-note">{log.notes}</p>}
+            {log.photoUrl && (
+              <img
+                src={log.photoUrl}
+                alt={`Foto de evolução de ${log.userName}`}
+                className="feed-workout-photo"
+                loading="lazy"
+              />
+            )}
           </div>
 
           {/* Reações vetoriais mantendo contrato de API ("🔥" | "💪") */}
