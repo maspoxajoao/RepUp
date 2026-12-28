@@ -108,6 +108,9 @@ export interface WorkoutLog {
   notes: string;
   mood: WorkoutMood;
   sharedToFeed: boolean;
+  photoPath?: string | null;
+  photoUrl?: string | null;
+  photoSharedToFeed?: boolean;
   completedExercises: CompletedExerciseLog[];
   kudos: WorkoutKudo[];
   createdAt: string;

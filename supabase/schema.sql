@@ -380,3 +380,41 @@ drop policy if exists "friend_group_members_delete" on public.friend_group_membe
 create policy "friend_group_members_delete"
   on public.friend_group_members for delete to authenticated
   using (public.is_group_owner(group_id) or user_id = auth.uid());
+
+-- ============================================================
+-- 7. Fotos de evolução pós-treino (bucket privado + RLS)
+-- ============================================================
+alter table public.workout_logs
+  add column if not exists photo_path text,
+  add column if not exists photo_shared_to_feed boolean not null default false;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('workout-photos', 'workout-photos', false, 1048576, array['image/webp', 'image/jpeg', 'image/png'])
+on conflict (id) do update set
+  public = false,
+  file_size_limit = 1048576,
+  allowed_mime_types = array['image/webp', 'image/jpeg', 'image/png'];
+
+drop policy if exists "workout_photos_select_own" on storage.objects;
+create policy "workout_photos_select_own"
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'workout-photos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "workout_photos_insert_own" on storage.objects;
+create policy "workout_photos_insert_own"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'workout-photos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+drop policy if exists "workout_photos_delete_own" on storage.objects;
+create policy "workout_photos_delete_own"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'workout-photos'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );

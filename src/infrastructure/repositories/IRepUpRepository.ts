@@ -74,6 +74,8 @@ export interface CreateWorkoutLogRequestDto {
   notes: string;
   mood: WorkoutMood;
   sharedToFeed: boolean;
+  photoPath?: string | null;
+  photoSharedToFeed?: boolean;
   completedExercises: CompletedExerciseLog[];
 }
 
@@ -158,6 +160,10 @@ export interface IRepUpRepository {
 
   listUserLogs(userId: string): Promise<WorkoutLog[]>;
   listFriendsFeed(limit?: number, viewerId?: string): Promise<WorkoutLog[]>;
+  getWorkoutLogPhotoAccess(
+    viewerId: string,
+    logId: string,
+  ): Promise<{ photoPath: string } | null>;
   createWorkoutLog(
     userId: string,
     input: CreateWorkoutLogRequestDto,
