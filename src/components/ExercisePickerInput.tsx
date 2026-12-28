@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Plus } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import {
   CATALOG_MUSCLE_GROUPS,
   findCatalogExercise,
@@ -29,18 +29,20 @@ export const ExercisePickerInput: React.FC<ExercisePickerInputProps> = ({
   placeholder = "Buscar ou digitar exercício (ex.: Terra, Supino...)",
 }) => {
   const [open, setOpen] = useState(false);
+  const [isTypingFilter, setIsTypingFilter] = useState(false);
   const [muscleFilter, setMuscleFilter] = useState<string>("Todos");
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const matchedStandard = useMemo(
     () => findCatalogExercise(value, catalogId),
     [value, catalogId],
   );
 
-  const suggestions = useMemo(
-    () => searchExerciseCatalog(value, 12, muscleFilter),
-    [value, muscleFilter],
-  );
+  const suggestions = useMemo(() => {
+    const query = !isTypingFilter && matchedStandard ? "" : value;
+    return searchExerciseCatalog(query, 12, muscleFilter);
+  }, [value, muscleFilter, isTypingFilter, matchedStandard]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,6 +64,7 @@ export const ExercisePickerInput: React.FC<ExercisePickerInputProps> = ({
       muscleGroup: item.muscleGroup,
       catalogId: item.id,
     });
+    setIsTypingFilter(false);
     setOpen(false);
   };
 
@@ -70,11 +73,17 @@ export const ExercisePickerInput: React.FC<ExercisePickerInputProps> = ({
 
   return (
     <div ref={containerRef} className="picker-wrap">
-      <div className="picker-input-row">
+      <div
+        className={`picker-input-row ${matchedStandard ? "picker-input-row--standard" : ""} ${value.length > 0 ? "picker-input-row--clearable" : ""}`.trim()}
+      >
         <input
+          ref={inputRef}
           type="text"
           value={value}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setIsTypingFilter(false);
+            setOpen(true);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Escape") setOpen(false);
           }}
@@ -86,14 +95,40 @@ export const ExercisePickerInput: React.FC<ExercisePickerInputProps> = ({
               catalogId: autoMatch?.id,
               muscleGroup: autoMatch?.muscleGroup,
             });
+            setIsTypingFilter(true);
             setOpen(true);
           }}
           placeholder={placeholder}
           className="input-control"
           autoComplete="off"
         />
-        {matchedStandard && (
-          <span className="picker-standard-tag mono">Padrão</span>
+        {(matchedStandard || value.length > 0) && (
+          <div className="picker-input-actions">
+            {matchedStandard && (
+              <span className="picker-standard-tag mono">Padrão</span>
+            )}
+            {value.length > 0 && (
+              <button
+                type="button"
+                className="picker-clear-btn"
+                aria-label="Limpar exercício"
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange({
+                    name: "",
+                    catalogId: undefined,
+                    muscleGroup: undefined,
+                  });
+                  setIsTypingFilter(false);
+                  setOpen(true);
+                  inputRef.current?.focus();
+                }}
+              >
+                <X size={14} strokeWidth={2} />
+              </button>
+            )}
+          </div>
         )}
       </div>
 

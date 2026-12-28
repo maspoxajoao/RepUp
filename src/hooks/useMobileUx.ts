@@ -81,3 +81,54 @@ export function useLocalToday(onDayRollover?: () => void): string {
 
   return todayStr;
 }
+
+// Mantém a tela ligada durante o treino ativo quando o navegador suportar Wake Lock
+export function useWakeLock(active: boolean): void {
+  useEffect(() => {
+    if (!active || typeof window === "undefined") return;
+
+    type WakeLockLike = { release: () => Promise<void> };
+    type NavigatorWithWakeLock = Navigator & {
+      wakeLock?: { request: (type: "screen") => Promise<WakeLockLike> };
+    };
+
+    const nav = navigator as NavigatorWithWakeLock;
+    if (!nav.wakeLock) return;
+
+    let sentinel: WakeLockLike | null = null;
+    let cancelled = false;
+
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      try {
+        const next = await nav.wakeLock!.request("screen");
+        if (cancelled) {
+          await next.release().catch(() => {});
+          return;
+        }
+        sentinel = next;
+      } catch {
+        // Falha silenciosa em navegadores sem suporte ou bateria baixa
+      }
+    };
+
+    void acquire();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void acquire();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (sentinel) {
+        void sentinel.release().catch(() => {});
+        sentinel = null;
+      }
+    };
+  }, [active]);
+}
