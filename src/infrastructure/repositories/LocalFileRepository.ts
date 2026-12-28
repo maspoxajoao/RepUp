@@ -47,6 +47,10 @@ import {
   verifyPassword,
 } from "@/infrastructure/security/SessionManager";
 import {
+  deleteWorkoutPhoto,
+  isValidOwnedPhotoPath,
+} from "@/infrastructure/storage/PhotoStorage";
+import {
   calculateStreakStats,
   getDateInTimeZone,
   normalizeTimeZone,
@@ -87,6 +91,8 @@ interface StoredLog {
   notes: string;
   mood: WorkoutMood;
   sharedToFeed: boolean;
+  photoPath?: string | null;
+  photoSharedToFeed?: boolean;
   completedExercises: WorkoutLog["completedExercises"];
   kudos: { userId: string; emoji: "🔥" | "💪" }[];
   createdAt: string;
@@ -191,6 +197,7 @@ function hydratePlan(
 function hydrateLog(
   log: StoredLog,
   usersMap: Map<string, StoredUser>,
+  viewerId?: string,
 ): WorkoutLog {
   const author = usersMap.get(log.userId);
   const kudos: WorkoutKudo[] = log.kudos.map((k) => ({
@@ -198,8 +205,15 @@ function hydrateLog(
     displayName: usersMap.get(k.userId)?.displayName ?? "Amigo",
     emoji: k.emoji,
   }));
+  const isOwner = Boolean(viewerId && log.userId === viewerId);
+  const canSeePhoto =
+    Boolean(log.photoPath) &&
+    (isOwner || (log.sharedToFeed && Boolean(log.photoSharedToFeed)));
   return {
     ...log,
+    photoPath: undefined,
+    photoUrl: canSeePhoto ? `/api/workouts/photos/${log.id}` : null,
+    photoSharedToFeed: Boolean(log.photoSharedToFeed),
     userName: author?.displayName ?? "Amigo",
     userUsername: author?.username ?? "amigo",
     userAvatarColor: author?.avatarColor ?? "#2dd4bf",
@@ -1444,7 +1458,7 @@ export class LocalFileRepository implements IRepUpRepository {
                 b.performedDate.localeCompare(a.performedDate) ||
                 b.createdAt.localeCompare(a.createdAt),
             )
-            .map((l) => hydrateLog(l, usersMap))
+            .map((l) => hydrateLog(l, usersMap, viewerId))
         : [];
 
     return {
@@ -1714,7 +1728,7 @@ export class LocalFileRepository implements IRepUpRepository {
           b.performedDate.localeCompare(a.performedDate) ||
           b.createdAt.localeCompare(a.createdAt),
       )
-      .map((l) => hydrateLog(l, usersMap));
+      .map((l) => hydrateLog(l, usersMap, userId));
   }
 
   async listFriendsFeed(limit = 30, viewerId?: string): Promise<WorkoutLog[]> {
@@ -1733,7 +1747,21 @@ export class LocalFileRepository implements IRepUpRepository {
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, limit)
-      .map((l) => hydrateLog(l, usersMap));
+      .map((l) => hydrateLog(l, usersMap, viewerId));
+  }
+
+  async getWorkoutLogPhotoAccess(
+    viewerId: string,
+    logId: string,
+  ): Promise<{ photoPath: string } | null> {
+    const db = await this.withLock(() => this.readDb());
+    const log = db.logs.find((l) => l.id === logId);
+    if (!log || !log.photoPath) return null;
+    if (log.userId === viewerId) return { photoPath: log.photoPath };
+    if (!log.sharedToFeed || !log.photoSharedToFeed) return null;
+    const connected = this.getConnectedUserIds(db, viewerId);
+    if (!connected.has(log.userId)) return null;
+    return { photoPath: log.photoPath };
   }
 
   async createWorkoutLog(
@@ -1758,6 +1786,11 @@ export class LocalFileRepository implements IRepUpRepository {
         }
       }
 
+      const safePhotoPath = input.photoPath ? input.photoPath.trim() : null;
+      if (safePhotoPath && !isValidOwnedPhotoPath(userId, safePhotoPath)) {
+        throw new ValidationException("Caminho da foto inválido.");
+      }
+
       const newLog: StoredLog = {
         id: crypto.randomUUID(),
         userId,
@@ -1772,6 +1805,10 @@ export class LocalFileRepository implements IRepUpRepository {
         notes: input.notes.trim(),
         mood: input.mood,
         sharedToFeed: input.sharedToFeed,
+        photoPath: safePhotoPath,
+        photoSharedToFeed: Boolean(
+          safePhotoPath && input.photoSharedToFeed,
+        ),
         completedExercises: input.completedExercises,
         kudos: [],
         createdAt: new Date().toISOString(),
@@ -1780,7 +1817,7 @@ export class LocalFileRepository implements IRepUpRepository {
       db.logs.unshift(newLog);
       this.writeDbAtomic(db);
       const usersMap = new Map(db.users.map((u) => [u.id, u]));
-      return hydrateLog(newLog, usersMap);
+      return hydrateLog(newLog, usersMap, userId);
     });
   }
 
@@ -1789,7 +1826,8 @@ export class LocalFileRepository implements IRepUpRepository {
     logId: string,
     actorRole: UserRole = "MEMBER",
   ): Promise<void> {
-    return this.withLock(async () => {
+    let photoToDelete: string | null = null;
+    await this.withLock(async () => {
       const db = await this.readDb();
       const idx = db.logs.findIndex((l) => l.id === logId);
       if (idx === -1) {
@@ -1802,9 +1840,13 @@ export class LocalFileRepository implements IRepUpRepository {
       if (!isOwner && !canModerate) {
         throw new NotFoundException("Registro de treino não encontrado.");
       }
+      photoToDelete = log.photoPath || null;
       db.logs.splice(idx, 1);
       this.writeDbAtomic(db);
     });
+    if (photoToDelete) {
+      await deleteWorkoutPhoto(photoToDelete).catch(() => {});
+    }
   }
 
   // Bloqueia IDOR: só permite kudo em treinos públicos (sharedToFeed) ou do próprio usuário
