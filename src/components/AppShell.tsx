@@ -524,6 +524,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           userId={user.id}
           plan={activeSession.plan}
           day={activeSession.day}
+          previousLogs={myLogs}
           onClose={() => setActiveSession(null)}
           onCompleted={async (newStreak) => {
             setStreak(newStreak);

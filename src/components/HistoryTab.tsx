@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, Flame, Trash2 } from "lucide-react";
 import { FrequencyCalendar } from "@/components/FrequencyCalendar";
+import { ProgressReportPanel } from "@/components/ProgressReportPanel";
 import { MOOD_META } from "@/domain/constants";
 import type {
   CompletedExerciseLog,
@@ -10,6 +11,7 @@ import type {
   WorkoutLog,
 } from "@/domain/types";
 import { useBodyScrollLock, useEscapeKey } from "@/hooks/useMobileUx";
+import { buildExerciseProgressReport } from "@/services/ProgressService";
 import { formatDatePtBr } from "@/services/StreakService";
 
 interface HistoryTabProps {
@@ -38,10 +40,16 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   streak,
   onDeleteLog,
 }) => {
+  const [subTab, setSubTab] = useState<"history" | "progress">("history");
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<WorkoutLog | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
+  const trackedExercisesCount = useMemo(
+    () => buildExerciseProgressReport(myLogs).length,
+    [myLogs],
+  );
 
   useBodyScrollLock(Boolean(deleteTarget));
   useEscapeKey(Boolean(deleteTarget), () => {
@@ -131,7 +139,27 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
       <FrequencyCalendar trainedDates={streak.trainedDates} todayStr={todayStr} />
 
-      {/* HISTÓRICO CRONOLÓGICO TABULAR */}
+      <div className="segmented-tabs">
+        <button
+          type="button"
+          className={subTab === "history" ? "active" : ""}
+          onClick={() => setSubTab("history")}
+        >
+          Histórico <span className="num">({myLogs.length})</span>
+        </button>
+        <button
+          type="button"
+          className={subTab === "progress" ? "active" : ""}
+          onClick={() => setSubTab("progress")}
+        >
+          Evolução <span className="num">({trackedExercisesCount})</span>
+        </button>
+      </div>
+
+      {subTab === "progress" ? (
+        <ProgressReportPanel myLogs={myLogs} />
+      ) : (
+      /* HISTÓRICO CRONOLÓGICO TABULAR */
       <section className="stack-sm">
         <div className="row-between">
           <h2 className="section-title-lg">Histórico de sessões</h2>
@@ -279,6 +307,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* Modal de confirmação de exclusão */}
       {deleteTarget && (
