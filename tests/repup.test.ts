@@ -1050,6 +1050,8 @@ describe("WorkoutBlockService — Exercícios Combinados (Bi-set / Tri-set)", ()
         email: "atleta@repup.app",
         password: "Password123",
       });
+      const req = await repo.requestConnection(coach.id, athlete.username, "friend");
+      await repo.respondConnection(athlete.id, req.id, "accept");
 
       const plan = await repo.createPlan(coach.id, {
         title: "Ombro Conjugado",
@@ -1215,5 +1217,219 @@ describe("ExerciseCatalog & ProgressService — Padronização estilo Hevy e Evo
     const volSeries = buildOverallVolumeSeries(logs, 10);
     assert.equal(volSeries.length, 3);
     assert.equal(volSeries[2].volumeKg, 1440);
+  });
+});
+
+describe("Conexões, Grupos de Amigos e Acompanhamento de Personal", () => {
+  it("gerenciaAmizadesVinculoPersonalNiveisDeAcessoEGruposSeparados", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repup-social-"));
+    const dbPath = path.join(tmpDir, "db.json");
+    const repo = new LocalFileRepository({ filePath: dbPath, seedDemoUsers: false });
+
+    try {
+      const admin = await repo.register({
+        email: "admin@repup.test",
+        password: "Password123!",
+        displayName: "Admin Teste",
+        username: "admin_t",
+      });
+      const coach = await repo.register({
+        email: "coach@repup.test",
+        password: "Password123!",
+        displayName: "Personal Teste",
+        username: "coach_t",
+      });
+      await repo.updateUserRole(admin.id, coach.id, "PERSONAL");
+
+      const alice = await repo.register({
+        email: "alice@repup.test",
+        password: "Password123!",
+        displayName: "Alice Teste",
+        username: "alice_t",
+      });
+      const bob = await repo.register({
+        email: "bob@repup.test",
+        password: "Password123!",
+        displayName: "Bob Teste",
+        username: "bob_t",
+      });
+      const stranger = await repo.register({
+        email: "stranger@repup.test",
+        password: "Password123!",
+        displayName: "Estranho Teste",
+        username: "stranger_t",
+      });
+
+      // MEMBER não pode enviar solicitação coach_student
+      await assert.rejects(
+        () => repo.requestConnection(alice.id, bob.username, "coach_student"),
+        ForbiddenException,
+      );
+
+      // Pedido cruzado de amizade aceita automaticamente
+      await repo.requestConnection(alice.id, bob.username, "friend");
+      const autoAccepted = await repo.requestConnection(
+        bob.id,
+        alice.username,
+        "friend",
+      );
+      assert.equal(autoAccepted.status, "accepted");
+
+      // Personal solicita vínculo com Alice e ela aceita
+      const coachReq = await repo.requestConnection(
+        coach.id,
+        alice.username,
+        "coach_student",
+      );
+      assert.equal(coachReq.status, "pending");
+      const coachAcc = await repo.respondConnection(
+        alice.id,
+        coachReq.id,
+        "accept",
+      );
+      assert.equal(coachAcc?.status, "accepted");
+
+      // Alice cria 1 ficha privada e 1 ficha para amigos; 1 log privado e 1 público
+      await repo.createPlan(alice.id, {
+        title: "Ficha Privada Alice",
+        description: "Privada",
+        goal: "hypertrophy",
+        visibility: "private",
+        source: "manual",
+        days: [
+          {
+            id: "d1",
+            name: "Dia A",
+            focus: "Peito",
+            estimatedMinutes: 45,
+            exercises: [
+              {
+                id: "e1",
+                name: "Supino reto",
+                muscleGroup: "Peito",
+                sets: 4,
+                reps: "8-10",
+                restSeconds: 90,
+              },
+            ],
+          },
+        ],
+      });
+      await repo.createPlan(alice.id, {
+        title: "Ficha Amigos Alice",
+        description: "Compartilhada",
+        goal: "strength",
+        visibility: "friends",
+        source: "manual",
+        days: [
+          {
+            id: "d2",
+            name: "Dia B",
+            focus: "Costas",
+            estimatedMinutes: 50,
+            exercises: [
+              {
+                id: "e2",
+                name: "Remada curvada",
+                muscleGroup: "Costas",
+                sets: 4,
+                reps: "8-10",
+                restSeconds: 90,
+              },
+            ],
+          },
+        ],
+      });
+      await repo.createWorkoutLog(alice.id, {
+        planTitle: "Ficha Privada Alice",
+        dayName: "Dia A",
+        performedDate: "2026-12-27",
+        durationMinutes: 40,
+        totalVolumeKg: 2000,
+        completedSets: 4,
+        totalSets: 4,
+        notes: "Privado",
+        mood: "strong",
+        sharedToFeed: false,
+        completedExercises: [],
+      });
+      await repo.createWorkoutLog(alice.id, {
+        planTitle: "Ficha Amigos Alice",
+        dayName: "Dia B",
+        performedDate: "2026-12-27",
+        durationMinutes: 45,
+        totalVolumeKg: 2500,
+        completedSets: 4,
+        totalSets: 4,
+        notes: "Público",
+        mood: "fire",
+        sharedToFeed: true,
+        completedExercises: [],
+      });
+
+      // Estranho não consegue abrir perfil nem vê feed/planilhas de Alice
+      await assert.rejects(
+        () => repo.getMemberProfileDetail(stranger.id, alice.id),
+        NotFoundException,
+      );
+      const strangerFeed = await repo.listFriendsFeed(30, stranger.id);
+      assert.equal(strangerFeed.length, 0);
+      const strangerPlans = await repo.listPlansForUser(stranger.id);
+      assert.equal(strangerPlans.sharedWithMe.length, 0);
+
+      // Amigo (Bob) vê apenas accessLevel "friend", fichas compartilhadas e logs públicos (sem allLogs)
+      const bobView = await repo.getMemberProfileDetail(bob.id, alice.id);
+      assert.equal(bobView.accessLevel, "friend");
+      assert.equal(bobView.plans.length, 1);
+      assert.equal(bobView.plans[0].title, "Ficha Amigos Alice");
+      assert.equal(bobView.recentLogs.length, 1);
+      assert.equal(bobView.allLogs, undefined);
+
+      // Personal (coach) vê accessLevel "full": todas as planilhas, todos os logs e allLogs
+      const coachView = await repo.getMemberProfileDetail(coach.id, alice.id);
+      assert.equal(coachView.accessLevel, "full");
+      assert.equal(coachView.plans.length, 2);
+      assert.equal(coachView.recentLogs.length, 2);
+      assert.equal(coachView.allLogs?.length, 2);
+
+      // Grupos separados: Grupo 1 (Alice + Bob), Grupo 2 (Stranger)
+      const g1 = await repo.createGroup(alice.id, {
+        name: "Turma da Manhã",
+        initialMemberIds: [bob.id, stranger.id], // stranger não está conectado -> ignorado
+      });
+      assert.deepEqual(g1.memberIds.sort(), [alice.id, bob.id].sort());
+
+      const g2 = await repo.createGroup(stranger.id, {
+        name: "Turma da Noite",
+      });
+      assert.deepEqual(g2.memberIds, [stranger.id]);
+
+      const bobGroups = await repo.listGroupsForUser(bob.id);
+      assert.equal(bobGroups.length, 1);
+      assert.equal(bobGroups[0].id, g1.id);
+
+      // Entrar via inviteCode em g2
+      const joined = await repo.joinGroupByCode(bob.id, g2.inviteCode);
+      assert.equal(joined.id, g2.id);
+      assert.equal(joined.members.length, 2);
+
+      // Remover membro e excluir grupo
+      await repo.removeGroupMember(stranger.id, g2.id, bob.id);
+      const bobGroupsAfterLeave = await repo.listGroupsForUser(bob.id);
+      assert.equal(bobGroupsAfterLeave.length, 1);
+
+      await repo.deleteGroup(alice.id, g1.id);
+      const aliceGroups = await repo.listGroupsForUser(alice.id);
+      assert.equal(aliceGroups.length, 0);
+
+      // Desfazer amizade
+      await repo.removeConnection(alice.id, autoAccepted.id);
+      await assert.rejects(
+        () => repo.getMemberProfileDetail(bob.id, alice.id),
+        NotFoundException,
+      );
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

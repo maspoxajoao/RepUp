@@ -20,6 +20,8 @@ import { HomeTab } from "@/components/HomeTab";
 import { PlansTab } from "@/components/PlansTab";
 import { ProfileModal } from "@/components/ProfileModal";
 import type {
+  ConnectionsOverview,
+  FriendGroup,
   FriendSummary,
   StreakStats,
   SystemCapabilities,
@@ -53,6 +55,13 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [myLogs, setMyLogs] = useState<WorkoutLog[]>([]);
   const [friendsFeed, setFriendsFeed] = useState<WorkoutLog[]>([]);
   const [friends, setFriends] = useState<FriendSummary[]>([]);
+  const [allUsers, setAllUsers] = useState<FriendSummary[]>([]);
+  const [connections, setConnections] = useState<ConnectionsOverview>({
+    accepted: [],
+    incoming: [],
+    outgoing: [],
+  });
+  const [groups, setGroups] = useState<FriendGroup[]>([]);
   const [streak, setStreak] = useState<StreakStats>(() =>
     calculateStreakStats([], getLocalDateString()),
   );
@@ -75,29 +84,46 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       const today = explicitToday || getLocalDateString();
       try {
-        const [plansRes, logsRes, profilesRes] = await Promise.all([
-          fetch("/api/plans", { cache: "no-store", signal: controller.signal }),
-          fetch(`/api/workouts/logs?today=${today}`, {
-            cache: "no-store",
-            signal: controller.signal,
-          }),
-          fetch("/api/profiles", {
-            cache: "no-store",
-            signal: controller.signal,
-          }),
-        ]);
+        const [plansRes, logsRes, profilesRes, connectionsRes, groupsRes] =
+          await Promise.all([
+            fetch("/api/plans", { cache: "no-store", signal: controller.signal }),
+            fetch(`/api/workouts/logs?today=${today}`, {
+              cache: "no-store",
+              signal: controller.signal,
+            }),
+            fetch("/api/profiles", {
+              cache: "no-store",
+              signal: controller.signal,
+            }),
+            fetch("/api/connections", {
+              cache: "no-store",
+              signal: controller.signal,
+            }),
+            fetch("/api/groups", {
+              cache: "no-store",
+              signal: controller.signal,
+            }),
+          ]);
 
         // Sessão expirada: redireciona imediatamente para a tela de login
         if (
           plansRes.status === 401 ||
           logsRes.status === 401 ||
-          profilesRes.status === 401
+          profilesRes.status === 401 ||
+          connectionsRes.status === 401 ||
+          groupsRes.status === 401
         ) {
           onUserChange(null);
           return;
         }
 
-        if (!plansRes.ok || !logsRes.ok || !profilesRes.ok) {
+        if (
+          !plansRes.ok ||
+          !logsRes.ok ||
+          !profilesRes.ok ||
+          !connectionsRes.ok ||
+          !groupsRes.ok
+        ) {
           setLoadError("Não foi possível carregar todos os dados agora.");
         }
 
@@ -115,6 +141,19 @@ export const AppShell: React.FC<AppShellProps> = ({
         if (profilesRes.ok) {
           const prData = await profilesRes.json();
           setFriends(prData.profiles || []);
+          setAllUsers(prData.allUsers || []);
+        }
+        if (connectionsRes.ok) {
+          const cData = await connectionsRes.json();
+          setConnections({
+            accepted: cData.accepted || [],
+            incoming: cData.incoming || [],
+            outgoing: cData.outgoing || [],
+          });
+        }
+        if (groupsRes.ok) {
+          const gData = await groupsRes.json();
+          setGroups(gData.groups || []);
         }
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
@@ -349,7 +388,15 @@ export const AppShell: React.FC<AppShellProps> = ({
       badge: sharedWithMe.length > 0 ? sharedWithMe.length : undefined,
     },
     { id: "generator", label: "Gerar", icon: SlidersHorizontal },
-    { id: "friends", label: "Amigos", icon: Users },
+    {
+      id: "friends",
+      label: "Amigos",
+      icon: Users,
+      badge:
+        connections.incoming.length > 0
+          ? connections.incoming.length
+          : undefined,
+    },
     { id: "history", label: "Histórico", icon: CalendarDays },
   ];
 
@@ -451,7 +498,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 user={user}
                 myPlans={myPlans}
                 sharedWithMe={sharedWithMe}
-                friends={friends}
+                friends={
+                  user.role === "ADMIN" && allUsers.length > 0
+                    ? allUsers
+                    : friends
+                }
                 onStartWorkout={(plan, day) => setActiveSession({ plan, day })}
                 onRefresh={() => fetchAllData()}
                 onNavigateToGenerator={() => setTab("generator")}
@@ -472,6 +523,10 @@ export const AppShell: React.FC<AppShellProps> = ({
                 friends={friends}
                 friendsFeed={friendsFeed}
                 sharedPlans={sharedWithMe}
+                myPlans={myPlans}
+                connections={connections}
+                groups={groups}
+                onRefresh={() => fetchAllData()}
                 onToggleKudo={handleToggleKudo}
                 onClonePlan={handleClonePlan}
                 onDeleteLog={handleDeleteLog}
@@ -537,7 +592,9 @@ export const AppShell: React.FC<AppShellProps> = ({
       {profileOpen && (
         <ProfileModal
           user={user}
-          friends={friends}
+          friends={
+            user.role === "ADMIN" && allUsers.length > 0 ? allUsers : friends
+          }
           capabilities={capabilities}
           onClose={() => setProfileOpen(false)}
           onUpdated={async (updated) => {

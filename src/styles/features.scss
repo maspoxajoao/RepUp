@@ -435,3 +435,247 @@
     border-left: 2px solid var(--accent);
   }
 }
+
+// ============================================================
+// Correções mobile (sobreposição na aba Amigos / header / badges)
+// ============================================================
+.badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tabular-row-main {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.group-status-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.group-status-handle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.group-status-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rank-right {
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+.rank-sub {
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .top-header .profile-chip {
+    padding: 2px 4px;
+    gap: 0;
+    justify-content: center;
+  }
+
+  .top-header .profile-chip > span {
+    display: none;
+  }
+}
+
+// ============================================================
+// Grupos separados, Conexões e Modal de Perfil clicável
+// ============================================================
+.tabular-row--clickable {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color $transition-fast;
+
+  &:hover {
+    background: var(--bg-elevated);
+  }
+
+  &:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+}
+
+.group-member-row-wrap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+
+  .tabular-row--clickable {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.member-remove-btn {
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+
+.row-chevron {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.feed-author-btn {
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.group-toolbar {
+  flex-wrap: wrap;
+  gap: $space-2;
+}
+
+.group-chip-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.group-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: $radius-xs;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color $transition-fast, background-color $transition-fast;
+
+  &:hover {
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+
+  &.active {
+    background: var(--bg-elevated);
+    border-color: var(--accent);
+    color: var(--text-primary);
+  }
+}
+
+.group-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+  flex-wrap: wrap;
+  padding-top: $space-2;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.group-code-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: $radius-xs;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  transition: border-color $transition-fast;
+
+  &:hover {
+    border-color: var(--accent);
+  }
+
+  strong {
+    color: var(--accent);
+    font-weight: 700;
+  }
+}
+
+.invite-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $space-2;
+  flex-wrap: wrap;
+  padding: 10px;
+  border-radius: $radius-sm;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}
+
+.member-inline-form {
+  display: flex;
+  align-items: center;
+  gap: $space-2;
+
+  .input-control {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.member-relation-badges {
+  margin-top: 6px;
+}
+
+.member-quick-actions {
+  padding-top: 2px;
+}
+
+.group-select-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.group-select-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: $radius-xs;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+
+  &.active {
+    border-color: var(--accent);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+  }
+}
+
+.modal-sheet--wide {
+  max-width: 560px;
+}
