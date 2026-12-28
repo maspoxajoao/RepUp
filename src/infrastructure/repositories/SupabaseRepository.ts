@@ -167,12 +167,19 @@ function mapProfile(row: ProfileRow): UserProfile {
   };
 }
 
-function isBootstrapAdminEmail(email: string): boolean {
-  const configured = (process.env.ADMIN_EMAILS || "")
+function getBootstrapAdminEmails(): string[] {
+  return (process.env.ADMIN_EMAILS || "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  return configured.includes(email.toLowerCase());
+}
+
+function resolveInitialRole(email: string, existingCount: number): UserRole {
+  const admins = getBootstrapAdminEmails();
+  if (admins.includes(email.toLowerCase())) return "ADMIN";
+  // Só promove o 1º cadastro quando não há ADMIN_EMAILS configurado (ex.: ambiente local sem env)
+  if (admins.length === 0 && existingCount === 0) return "ADMIN";
+  return DEFAULT_USER_ROLE;
 }
 
 export class SupabaseRepository implements IRepUpRepository {
@@ -263,10 +270,7 @@ export class SupabaseRepository implements IRepUpRepository {
     const { count: existingCount } = await this.admin
       .from("profiles")
       .select("id", { count: "exact", head: true });
-    const initialRole: UserRole =
-      isBootstrapAdminEmail(email) || (existingCount ?? 0) === 0
-        ? "ADMIN"
-        : DEFAULT_USER_ROLE;
+    const initialRole: UserRole = resolveInitialRole(email, existingCount ?? 0);
 
     const { data: inserted, error: profileErr } = await this.admin
       .from("profiles")
@@ -371,10 +375,7 @@ export class SupabaseRepository implements IRepUpRepository {
     const { count: existingCount } = await this.admin
       .from("profiles")
       .select("id", { count: "exact", head: true });
-    const initialRole: UserRole =
-      isBootstrapAdminEmail(email) || (existingCount ?? 0) === 0
-        ? "ADMIN"
-        : DEFAULT_USER_ROLE;
+    const initialRole: UserRole = resolveInitialRole(email, existingCount ?? 0);
 
     // Tenta até 5 variações caso o @usuário derivado já esteja em uso
     for (let attempt = 0; attempt < 5; attempt++) {

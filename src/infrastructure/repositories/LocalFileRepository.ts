@@ -156,12 +156,19 @@ function toPublicUser(u: StoredUser): UserProfile {
   };
 }
 
-function isBootstrapAdminEmail(email: string): boolean {
-  const configured = (process.env.ADMIN_EMAILS || "")
+function getBootstrapAdminEmails(): string[] {
+  return (process.env.ADMIN_EMAILS || "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  return configured.includes(email.toLowerCase());
+}
+
+function resolveInitialRole(email: string, existingCount: number): UserRole {
+  const admins = getBootstrapAdminEmails();
+  if (admins.includes(email.toLowerCase())) return "ADMIN";
+  // Só promove o 1º cadastro quando não há ADMIN_EMAILS configurado (ex.: ambiente local sem env)
+  if (admins.length === 0 && existingCount === 0) return "ADMIN";
+  return DEFAULT_USER_ROLE;
 }
 
 function hydratePlan(
@@ -700,10 +707,7 @@ export class LocalFileRepository implements IRepUpRepository {
 
       const passwordHash = await hashPassword(input.password);
       // Novo cadastro sempre inicia como MEMBER, salvo e-mail configurado em ADMIN_EMAILS ou 1º usuário em base vazia
-      const initialRole: UserRole =
-        isBootstrapAdminEmail(email) || db.users.length === 0
-          ? "ADMIN"
-          : DEFAULT_USER_ROLE;
+      const initialRole: UserRole = resolveInitialRole(email, db.users.length);
 
       const newUser: StoredUser = {
         id: crypto.randomUUID(),
@@ -774,10 +778,7 @@ export class LocalFileRepository implements IRepUpRepository {
         suffix += 1;
       }
 
-      const initialRole: UserRole =
-        isBootstrapAdminEmail(email) || db.users.length === 0
-          ? "ADMIN"
-          : DEFAULT_USER_ROLE;
+      const initialRole: UserRole = resolveInitialRole(email, db.users.length);
 
       const newUser: StoredUser = {
         id: input.id || crypto.randomUUID(),

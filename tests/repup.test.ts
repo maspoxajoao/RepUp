@@ -744,9 +744,36 @@ describe("RBAC — Controle de Acesso por Papéis (ADMIN, PERSONAL, MEMBER)", ()
         password: "Password123",
       });
 
-      assert.equal(first.role, "ADMIN");
+      // Com ADMIN_EMAILS definido, o 1º usuário comum entra como MEMBER (Atleta)
+      assert.equal(first.role, "MEMBER");
       assert.equal(second.role, "MEMBER");
       assert.equal(fromEnv.role, "ADMIN");
+
+      // Em base vazia SEM ADMIN_EMAILS, o 1º cadastro vira ADMIN local
+      delete process.env.ADMIN_EMAILS;
+      const tmpLocal = fs.mkdtempSync(path.join(os.tmpdir(), "repup-rbac-empty-"));
+      try {
+        const localRepo = new LocalFileRepository({
+          filePath: path.join(tmpLocal, "db.json"),
+          seedDemoUsers: false,
+        });
+        const localFirst = await localRepo.register({
+          displayName: "Local Admin",
+          username: "localadmin",
+          email: "localadmin@repup.app",
+          password: "Password123",
+        });
+        const localSecond = await localRepo.register({
+          displayName: "Local Member",
+          username: "localmember",
+          email: "localmember@repup.app",
+          password: "Password123",
+        });
+        assert.equal(localFirst.role, "ADMIN");
+        assert.equal(localSecond.role, "MEMBER");
+      } finally {
+        fs.rmSync(tmpLocal, { recursive: true, force: true });
+      }
     } finally {
       if (prevAdminEmails === undefined) delete process.env.ADMIN_EMAILS;
       else process.env.ADMIN_EMAILS = prevAdminEmails;
@@ -1217,6 +1244,72 @@ describe("ExerciseCatalog & ProgressService — Padronização estilo Hevy e Evo
     const volSeries = buildOverallVolumeSeries(logs, 10);
     assert.equal(volSeries.length, 3);
     assert.equal(volSeries[2].volumeKg, 1440);
+  });
+
+  it("separaDuasSessoesNoMesmoDiaEOrdenaPorHorarioSemFundirCargas", () => {
+    const makeLog = (
+      id: string,
+      createdAt: string,
+      weightKg: number,
+      totalVolumeKg: number,
+    ): WorkoutLog => ({
+      id,
+      userId: "u1",
+      userName: "Atleta",
+      userUsername: "atleta",
+      userAvatarColor: "#D4FF00",
+      planId: "p1",
+      planTitle: "Planilha A",
+      dayName: "Treino 1",
+      performedDate: "2026-12-27",
+      durationMinutes: 45,
+      totalVolumeKg,
+      completedSets: 3,
+      totalSets: 3,
+      notes: "",
+      mood: "strong",
+      sharedToFeed: true,
+      completedExercises: [
+        {
+          exerciseId: "ex-1",
+          name: "Crucifixo inverso halteres",
+          muscleGroup: "Ombros",
+          trackingType: "reps",
+          sets: [
+            { setNumber: 1, weightKg, reps: 8, completed: true },
+            { setNumber: 2, weightKg, reps: 8, completed: true },
+            { setNumber: 3, weightKg, reps: 8, completed: true },
+          ],
+        },
+      ],
+      kudos: [],
+      createdAt,
+    });
+
+    const sameDayLogs: WorkoutLog[] = [
+      makeLog("log-2", "2026-12-27T10:05:00Z", 12, 288),
+      makeLog("log-1", "2026-12-27T10:00:00Z", 10, 240),
+    ];
+
+    const report = buildExerciseProgressReport(sameDayLogs);
+    assert.equal(report.length, 1);
+    const ex = report[0];
+    assert.equal(ex.sessionsCount, 2);
+    assert.equal(ex.points.length, 2);
+    assert.equal(ex.points[0].logId, "log-1");
+    assert.equal(ex.points[0].maxWeightKg, 10);
+    assert.equal(ex.points[1].logId, "log-2");
+    assert.equal(ex.points[1].maxWeightKg, 12);
+    assert.equal(ex.firstMaxKg, 10);
+    assert.equal(ex.currentMaxKg, 12);
+    assert.equal(ex.prWeightKg, 12);
+    assert.equal(ex.deltaKg, 2);
+    assert.equal(ex.deltaPct, 20);
+
+    const volSeries = buildOverallVolumeSeries(sameDayLogs, 10);
+    assert.equal(volSeries.length, 2);
+    assert.equal(volSeries[0].volumeKg, 240);
+    assert.equal(volSeries[1].volumeKg, 288);
   });
 });
 
