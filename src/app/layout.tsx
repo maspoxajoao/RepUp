@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import "@/styles/globals.scss";
+import "@/styles/features.scss";
 
 export const metadata: Metadata = {
   title: "RepUp — Registro de Treinos, Planilhas e Frequência",

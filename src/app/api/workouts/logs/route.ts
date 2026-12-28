@@ -26,6 +26,7 @@ const setLogSchema = z.object({
 
 const exerciseLogSchema = z.object({
   exerciseId: z.string().max(64),
+  catalogId: z.string().trim().max(80).optional(),
   name: z.string().trim().min(1).max(100),
   muscleGroup: z.string().trim().min(1).max(60),
   trackingType: z.enum(["reps", "seconds", "minutes"]).optional(),

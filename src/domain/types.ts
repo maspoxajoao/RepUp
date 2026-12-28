@@ -30,6 +30,7 @@ export interface UserProfile {
 
 export interface ExerciseItem {
   id: string;
+  catalogId?: string;
   name: string;
   muscleGroup: string;
   sets: number;
@@ -37,6 +38,7 @@ export interface ExerciseItem {
   restSeconds: number;
   suggestedWeightKg?: number;
   notes?: string;
+  supersetGroup?: string;
 }
 
 export interface WorkoutDay {
@@ -76,6 +78,7 @@ export interface CompletedSetLog {
 
 export interface CompletedExerciseLog {
   exerciseId: string;
+  catalogId?: string;
   name: string;
   muscleGroup: string;
   trackingType?: ExerciseTrackingType;

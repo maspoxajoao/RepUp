@@ -18,13 +18,20 @@ import { requireAuthUser } from "@/services/AuthGuard";
 
 const exerciseSchema = z.object({
   id: z.string().max(64).optional(),
+  catalogId: z.string().trim().max(80).optional(),
   name: z.string().trim().min(1).max(100),
   muscleGroup: z.string().trim().min(1).max(60).default("Geral"),
   sets: z.number().int().min(1).max(MAX_SETS_PER_EXERCISE),
   reps: z.string().trim().min(1).max(30),
-  restSeconds: z.number().int().min(10).max(600),
+  restSeconds: z.number().int().min(0).max(600),
   suggestedWeightKg: z.number().min(0).max(500).optional(),
   notes: z.string().trim().max(220).optional(),
+  supersetGroup: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{1,2}$/, "Grupo conjugado inválido (use A–F).")
+    .optional(),
 });
 
 const daySchema = z.object({
@@ -70,6 +77,8 @@ export async function PATCH(
       exercises: d.exercises.map((ex) => ({
         ...ex,
         id: ex.id || crypto.randomUUID(),
+        catalogId: ex.catalogId || undefined,
+        supersetGroup: ex.supersetGroup || undefined,
       })),
     }));
 
