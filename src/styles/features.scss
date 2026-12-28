@@ -1006,3 +1006,136 @@ textarea.input-control {
   border: 1px solid rgba(245, 158, 11, 0.45);
   color: #FCD34D;
 }
+
+// ============================================================
+// Fotos de Evolução Pós-Treino (privadas por padrão)
+// ============================================================
+.sr-only-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.photo-picker-box {
+  padding: 12px;
+  border-radius: $radius-sm;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-base);
+}
+
+.photo-preview-wrap {
+  position: relative;
+  border-radius: $radius-sm;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.photo-preview-img {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: cover;
+}
+
+.photo-remove-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.photo-compare-grid,
+.photo-timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.photo-card {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  border-radius: $radius-sm;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color $transition-fast;
+
+  &:hover {
+    border-color: var(--accent);
+  }
+}
+
+.photo-card-frame {
+  position: relative;
+  width: 100%;
+}
+
+.photo-card-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  background: var(--bg-surface);
+}
+
+.photo-card-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(14, 16, 18, 0.85);
+}
+
+.photo-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px;
+  font-size: 11px;
+  min-width: 0;
+}
+
+.photo-card-day {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.photo-card-accent {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.feed-workout-photo {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: cover;
+  border-radius: $radius-sm;
+  border: 1px solid var(--border-subtle);
+  margin-top: 4px;
+}
+
+.photo-lightbox {
+  max-width: 520px;
+}
+
+.photo-lightbox-img {
+  display: block;
+  width: 100%;
+  max-height: 62dvh;
+  object-fit: contain;
+  border-radius: $radius-sm;
+  background: var(--bg-base);
+  border: 1px solid var(--border-subtle);
+}

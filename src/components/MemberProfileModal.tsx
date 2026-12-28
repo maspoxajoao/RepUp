@@ -788,6 +788,14 @@ export const MemberProfileModal: React.FC<MemberProfileModalProps> = ({
                         {log.notes && (
                           <p className="muted-text feed-note">{log.notes}</p>
                         )}
+                        {log.photoUrl && (
+                          <img
+                            src={log.photoUrl}
+                            alt={`Foto do treino ${log.dayName}`}
+                            className="feed-workout-photo"
+                            loading="lazy"
+                          />
+                        )}
 
                         {log.sharedToFeed && (
                           <div className="row-wrap">
