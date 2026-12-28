@@ -41,6 +41,10 @@ import type {
   UpdateProfileRequestDto,
 } from "@/infrastructure/repositories/IRepUpRepository";
 import {
+  deleteWorkoutPhoto,
+  isValidOwnedPhotoPath,
+} from "@/infrastructure/storage/PhotoStorage";
+import {
   calculateStreakStats,
   getDateInTimeZone,
   normalizeTimeZone,
@@ -104,6 +108,8 @@ interface LogRow {
   notes: string;
   mood: WorkoutMood;
   shared_to_feed: boolean;
+  photo_path?: string | null;
+  photo_shared_to_feed?: boolean | null;
   completed_exercises: WorkoutLog["completedExercises"];
   created_at: string;
 }
@@ -1385,7 +1391,10 @@ export class SupabaseRepository implements IRepUpRepository {
         .order("created_at", { ascending: false })
         .limit(20);
       if (plErr) throw new Error(plErr.message);
-      recentLogs = await this.hydrateLogs((publicLogRows || []) as LogRow[]);
+      recentLogs = await this.hydrateLogs(
+        (publicLogRows || []) as LogRow[],
+        viewerId,
+      );
     }
     return {
       profile: summary,
@@ -1821,7 +1830,10 @@ export class SupabaseRepository implements IRepUpRepository {
     );
   }
 
-  private async hydrateLogs(rows: LogRow[]): Promise<WorkoutLog[]> {
+  private async hydrateLogs(
+    rows: LogRow[],
+    viewerId?: string,
+  ): Promise<WorkoutLog[]> {
     if (rows.length === 0) return [];
     const logIds = rows.map((r) => r.id);
 
@@ -1851,6 +1863,11 @@ export class SupabaseRepository implements IRepUpRepository {
 
     return rows.map((row) => {
       const author = profilesMap.get(row.user_id);
+      const isOwner = Boolean(viewerId && row.user_id === viewerId);
+      const canSeePhoto =
+        Boolean(row.photo_path) &&
+        (isOwner ||
+          (row.shared_to_feed && Boolean(row.photo_shared_to_feed)));
       return {
         id: row.id,
         userId: row.user_id,
@@ -1868,6 +1885,8 @@ export class SupabaseRepository implements IRepUpRepository {
         notes: row.notes || "",
         mood: row.mood || "strong",
         sharedToFeed: row.shared_to_feed,
+        photoUrl: canSeePhoto ? `/api/workouts/photos/${row.id}` : null,
+        photoSharedToFeed: Boolean(row.photo_shared_to_feed),
         completedExercises: Array.isArray(row.completed_exercises)
           ? row.completed_exercises
           : [],
@@ -1892,7 +1911,7 @@ export class SupabaseRepository implements IRepUpRepository {
       allRows.push(...batch);
       if (batch.length < PAGE_SIZE) break;
     }
-    return this.hydrateLogs(allRows);
+    return this.hydrateLogs(allRows, userId);
   }
 
   async listFriendsFeed(limit = 30, viewerId?: string): Promise<WorkoutLog[]> {
@@ -1911,7 +1930,32 @@ export class SupabaseRepository implements IRepUpRepository {
 
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    return this.hydrateLogs((data || []) as LogRow[]);
+    return this.hydrateLogs((data || []) as LogRow[], viewerId);
+  }
+
+  async getWorkoutLogPhotoAccess(
+    viewerId: string,
+    logId: string,
+  ): Promise<{ photoPath: string } | null> {
+    if (!UUID_RE.test(logId)) return null;
+    const { data, error } = await this.admin
+      .from("workout_logs")
+      .select("user_id, shared_to_feed, photo_path, photo_shared_to_feed")
+      .eq("id", logId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as {
+      user_id: string;
+      shared_to_feed: boolean;
+      photo_path: string | null;
+      photo_shared_to_feed: boolean | null;
+    };
+    if (!row.photo_path) return null;
+    if (row.user_id === viewerId) return { photoPath: row.photo_path };
+    if (!row.shared_to_feed || !row.photo_shared_to_feed) return null;
+    const connected = await this.getConnectedUserIds(viewerId);
+    if (!connected.has(row.user_id)) return null;
+    return { photoPath: row.photo_path };
   }
 
   async createWorkoutLog(
@@ -1943,6 +1987,11 @@ export class SupabaseRepository implements IRepUpRepository {
       }
     }
 
+    const safePhotoPath = input.photoPath ? input.photoPath.trim() : null;
+    if (safePhotoPath && !isValidOwnedPhotoPath(userId, safePhotoPath)) {
+      throw new ValidationException("Caminho da foto inválido.");
+    }
+
     const { data, error } = await this.admin
       .from("workout_logs")
       .insert({
@@ -1958,6 +2007,10 @@ export class SupabaseRepository implements IRepUpRepository {
         notes: input.notes.trim(),
         mood: input.mood,
         shared_to_feed: input.sharedToFeed,
+        photo_path: safePhotoPath,
+        photo_shared_to_feed: Boolean(
+          safePhotoPath && input.photoSharedToFeed,
+        ),
         completed_exercises: input.completedExercises,
       })
       .select("*")
@@ -1966,7 +2019,7 @@ export class SupabaseRepository implements IRepUpRepository {
     if (error || !data) {
       throw new Error(error?.message || "Erro ao registrar treino.");
     }
-    const [hydrated] = await this.hydrateLogs([data as LogRow]);
+    const [hydrated] = await this.hydrateLogs([data as LogRow], userId);
     return hydrated;
   }
 
@@ -1977,7 +2030,7 @@ export class SupabaseRepository implements IRepUpRepository {
   ): Promise<void> {
     const { data: target, error: findErr } = await this.admin
       .from("workout_logs")
-      .select("id, user_id, shared_to_feed")
+      .select("id, user_id, shared_to_feed, photo_path")
       .eq("id", logId)
       .maybeSingle();
     if (findErr) throw new Error(findErr.message);
@@ -1986,6 +2039,7 @@ export class SupabaseRepository implements IRepUpRepository {
       id: string;
       user_id: string;
       shared_to_feed: boolean;
+      photo_path: string | null;
     } | null;
     if (!row) throw new NotFoundException("Registro de treino não encontrado.");
 
@@ -2000,6 +2054,9 @@ export class SupabaseRepository implements IRepUpRepository {
       .delete()
       .eq("id", logId);
     if (error) throw new Error(error.message);
+    if (row.photo_path) {
+      await deleteWorkoutPhoto(row.photo_path).catch(() => {});
+    }
   }
 
   // Bloqueia IDOR: valida shared_to_feed ou propriedade antes de reagir
@@ -2048,7 +2105,7 @@ export class SupabaseRepository implements IRepUpRepository {
       }
     }
 
-    const [hydrated] = await this.hydrateLogs([typedLog]);
+    const [hydrated] = await this.hydrateLogs([typedLog], userId);
     return hydrated;
   }
 }
